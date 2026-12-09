@@ -1,0 +1,38 @@
+import { CountdownScreen } from './screens/CountdownScreen'
+import { CursorScreen } from './screens/CursorScreen'
+import { ExportScreen } from './screens/ExportScreen'
+import { RecordingBar } from './screens/RecordingBar'
+import { RegionScreen } from './screens/RegionScreen'
+import { SettingsScreen } from './screens/SettingsScreen'
+import { SetupScreen } from './screens/SetupScreen'
+import { Shell, TitleBar } from './components/chrome'
+import { useAppState } from './hooks'
+
+function viewName(): string {
+  return new URLSearchParams(window.location.search).get('view') ?? 'main'
+}
+
+export function App() {
+  const view = viewName()
+  if (view === 'region') return <RegionScreen />
+  if (view === 'countdown') return <CountdownScreen />
+  if (view === 'bar') return <RecordingBar />
+  if (view === 'cursor') return <CursorScreen />
+  return <MainWindow />
+}
+
+function MainWindow() {
+  const state = useAppState()
+  if (!state) return <Shell><div className="booting">轻录</div></Shell>
+  const page = state.view
+  return (
+    <Shell>
+      {page === 'settings' && <TitleBar title="轻录 · 设置" back />}
+      {page === 'export' && <TitleBar title="轻录 · 导出视频" back />}
+      {page === 'setup' && <TitleBar title="轻录" gear />}
+      {page === 'setup' && <SetupScreen state={state} />}
+      {page === 'settings' && <SettingsScreen state={state} />}
+      {page === 'export' && <ExportScreen state={state} />}
+    </Shell>
+  )
+}
