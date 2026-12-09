@@ -87,6 +87,6 @@ npm run dist
 - 按窗口标题的 `gdigrab` 捕获是否稳定，多显示器和混合 DPI 下的区域坐标是否正确
 - 全局热键在独占全屏游戏里是否还能触发
 - 鼠标钩子（`qinglu-audio.exe mouse`）的点击波纹坐标
-- NSIS 安装包建议在 Windows 上执行 `npm run dist`。在 Linux 上交叉打包可能还要 Wine
+- NSIS 安装包请在 Windows 上执行 `npm run dist`。在这台 Linux 上，`electron-builder --win --x64 --dir` 已打出 `release/win-unpacked/Qinglu.exe`（含 `qinglu-audio.exe` 和 Windows 版 FFmpeg）；完整安装包在最后一步需要 Wine（`spawn wine ENOENT`），装好 Wine 后同一条命令可以继续
 
 Linux 开发环境没有 PulseAudio 设备时，只会录画面，并提示没有音频设备。这不影响 Windows 上的 WASAPI 路径。
