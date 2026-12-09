@@ -1,4 +1,4 @@
-// qinglu-audio — WASAPI helper for 轻录.
+// qinglu-audio — WASAPI helper for LightRec.
 //
 //   qinglu-audio list
 //       JSON array of active endpoints on stdout.

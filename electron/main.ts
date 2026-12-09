@@ -35,6 +35,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 if (process.platform === 'linux') app.commandLine.appendSwitch('enable-transparent-visuals')
+app.setName('LightRec')
 app.setAppUserModelId('io.inkwell.qinglu')
 
 const gotLock = app.requestSingleInstanceLock()
@@ -470,7 +471,7 @@ function createMainWindow(): void {
     transparent: true,
     backgroundColor: '#00000000',
     autoHideMenuBar: true,
-    title: '轻录',
+    title: 'LightRec',
     icon: path.join(app.getAppPath(), 'build', 'icon.png'),
     webPreferences: prefs(),
   })
@@ -512,7 +513,7 @@ function openRegion(startAfter: boolean): void {
     resizable: false,
     movable: false,
     hasShadow: false,
-    title: '轻录-region',
+    title: 'LightRec-region',
     webPreferences: prefs(),
   })
   protect(regionWindow)
@@ -544,7 +545,7 @@ function showCountdown(): void {
     movable: false,
     hasShadow: false,
     focusable: true,
-    title: '轻录-countdown',
+    title: 'LightRec-countdown',
     webPreferences: prefs(),
   })
   protect(countdownWindow)
@@ -574,7 +575,7 @@ function showBar(): void {
     skipTaskbar: true,
     resizable: false,
     hasShadow: false,
-    title: '轻录-bar',
+    title: 'LightRec-bar',
     webPreferences: prefs(),
   })
   protect(barWindow)
@@ -602,7 +603,7 @@ function showCursor(): void {
     resizable: false,
     movable: false,
     hasShadow: false,
-    title: '轻录-cursor',
+    title: 'LightRec-cursor',
     webPreferences: prefs(),
   })
   cursorWindow.setIgnoreMouseEvents(true, { forward: true })
@@ -703,7 +704,7 @@ async function finishCountdown(): Promise<void> {
   try {
     ensureDir(saveDir)
   } catch {
-    saveDir = ensureDir(path.join(app.getPath('videos'), '轻录'))
+    saveDir = ensureDir(path.join(app.getPath('videos'), 'LightRec'))
     state.settings.saveDir = saveDir
     state.warning = `无法创建 ${requestedDir}，已改用 ${saveDir}`
   }
@@ -937,9 +938,9 @@ function registerIpc(): void {
       thumbnailSize: { width: 480, height: 270 },
       fetchWindowIcons: true,
     })
-    const hidden = new Set(['轻录', '轻录-region', '轻录-bar', '轻录-countdown', '轻录-cursor'])
+    const hidden = new Set(['LightRec', 'LightRec-region', 'LightRec-bar', 'LightRec-countdown', 'LightRec-cursor', '轻录', '轻录-region', '轻录-bar', '轻录-countdown', '轻录-cursor'])
     return sources
-      .filter((source) => source.name && !hidden.has(source.name) && !source.name.startsWith('轻录'))
+      .filter((source) => source.name && !hidden.has(source.name) && !source.name.startsWith('LightRec') && !source.name.startsWith('轻录'))
       .map((source) => ({
         id: source.id,
         name: source.name,
@@ -1151,8 +1152,8 @@ async function boot(): Promise<void> {
   try {
     ensureDir(state.settings.saveDir)
   } catch {
-    state.settings.saveDir = ensureDir(path.join(app.getPath('videos'), '轻录'))
-    state.warning = '默认的 D:\\Videos\\轻录 不可用，已改用视频文件夹'
+    state.settings.saveDir = ensureDir(path.join(app.getPath('videos'), 'LightRec'))
+    state.warning = '默认的 D:\\Videos\\LightRec 不可用，已改用视频文件夹'
   }
   ensureRegion()
   caps = await probeCaps(ffmpegBin)
@@ -1189,7 +1190,7 @@ app.whenReady().then(() => {
   if (!gotLock) return
   boot().catch((error) => {
     log(error instanceof Error ? error.stack ?? error.message : String(error))
-    dialog.showErrorBox('轻录无法启动', error instanceof Error ? error.message : String(error))
+    dialog.showErrorBox('LightRec 无法启动', error instanceof Error ? error.message : String(error))
     app.quit()
   })
 })

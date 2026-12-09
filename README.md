@@ -1,4 +1,4 @@
-# 轻录
+# LightRec
 
 Windows 桌面录屏工具，用来给 YouTube 准备素材。界面是深色创作工具风格，文案为简体中文。
 
@@ -51,14 +51,14 @@ npm run dist
 
 使用 electron-builder 打 NSIS x64 安装包，产物在 `release/`。`npm run dist:dir` 只生成免安装目录。
 
-安装包里的应用名是「轻录」。Windows 音频采集依赖随包的 `qinglu-audio.exe`（源码在 `native/audio/`，可用 `npm run audio-helper` 和 mingw-w64 重新编译）。Windows 版 FFmpeg 放在 `vendor/win/ffmpeg.exe`（ffmpeg-static `b6.1.1`，含 `ddagrab`、`gdigrab`、`dshow`），在 Linux 上打包时也会打进安装包。在 Windows 上直接 `npm install` 时，`ffmpeg-static` 会另外下载本机二进制，开发运行优先用 `vendor/win/ffmpeg.exe`。
+安装包里的应用名是 LightRec。Windows 音频采集依赖随包的 `qinglu-audio.exe`（源码在 `native/audio/`，可用 `npm run audio-helper` 和 mingw-w64 重新编译）。Windows 版 FFmpeg 放在 `vendor/win/ffmpeg.exe`（ffmpeg-static `b6.1.1`，含 `ddagrab`、`gdigrab`、`dshow`），在 Linux 上打包时也会打进安装包。在 Windows 上直接 `npm install` 时，`ffmpeg-static` 会另外下载本机二进制，开发运行优先用 `vendor/win/ffmpeg.exe`。
 
 ## 录制和导出
 
 1. 在主界面选择全屏、区域或窗口，打开需要的音轨和摄像头，点「开始录制」。
 2. 区域模式可再点一次「区域」或分辨率标签，或按 `Ctrl+Alt+A` 重新框选。
 3. 倒计时结束后出现悬浮条。暂停会结束当前片段，继续时另起一段，停止时把片段无损拼接成预览文件。
-4. 导出页选择画质后点「导出 MP4」。文件默认写到 `D:\Videos\轻录`。如果这台机器没有 D: 盘或目录建不出来，会改用系统视频目录并在界面上说明。
+4. 导出页选择画质后点「导出 MP4」。文件默认写到 `D:\Videos\LightRec`。如果这台机器没有 D: 盘或目录建不出来，会改用系统视频目录并在界面上说明。
 
 中间文件在 `保存目录/.qinglu/sessions/<时间>/`。`seg-*.mp4` 是录制中的 fragmented MP4。进程被强行结束时，已经写完的片段一般仍能用播放器打开，或用 `ffmpeg -i seg-000.mp4 -c copy recovered.mp4` 封装。
 
@@ -87,6 +87,6 @@ npm run dist
 - 按窗口标题的 `gdigrab` 捕获是否稳定，多显示器和混合 DPI 下的区域坐标是否正确
 - 全局热键在独占全屏游戏里是否还能触发
 - 鼠标钩子（`qinglu-audio.exe mouse`）的点击波纹坐标
-- NSIS 安装包请在 Windows 上执行 `npm run dist`。在这台 Linux 上，`electron-builder --win --x64 --dir` 已打出 `release/win-unpacked/Qinglu.exe`（含 `qinglu-audio.exe` 和 Windows 版 FFmpeg）；完整安装包在最后一步需要 Wine（`spawn wine ENOENT`），装好 Wine 后同一条命令可以继续
+- NSIS 安装包请在 Windows 上执行 `npm run dist`。在这台 Linux 上，`electron-builder --win --x64 --dir` 已打出 `release/win-unpacked/LightRec.exe`（含 `qinglu-audio.exe` 和 Windows 版 FFmpeg）；完整安装包在最后一步需要 Wine（`spawn wine ENOENT`），装好 Wine 后同一条命令可以继续
 
 Linux 开发环境没有 PulseAudio 设备时，只会录画面，并提示没有音频设备。这不影响 Windows 上的 WASAPI 路径。
