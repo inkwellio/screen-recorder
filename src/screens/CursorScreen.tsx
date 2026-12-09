@@ -9,7 +9,7 @@ interface Ripple {
 export function CursorScreen() {
   const [pos, setPos] = useState({ x: -200, y: -200 })
   const [ripples, setRipples] = useState<Ripple[]>([])
-  useEffect(() => window.qinglu.onCursor((event) => {
+  useEffect(() => window.lightrec.onCursor((event) => {
     const x = event.x - window.screenX
     const y = event.y - window.screenY
     setPos({ x, y })

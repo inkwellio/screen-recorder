@@ -46,7 +46,7 @@ let electron
 function startElectron() {
   electron = spawn(bin('electron'), ['.'], {
     stdio: 'inherit',
-    env: { ...process.env, QINGLU_DEV_SERVER: 'http://127.0.0.1:5173' },
+    env: { ...process.env, LIGHTREC_DEV_SERVER: 'http://127.0.0.1:5173' },
   })
 }
 startElectron()

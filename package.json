@@ -1,5 +1,5 @@
 {
-  "name": "qinglu",
+  "name": "lightrec",
   "version": "0.1.0",
   "private": true,
   "description": "LightRec — Windows 桌面录屏",
@@ -14,7 +14,7 @@
     "start": "npm run build && electron .",
     "test": "tsx --test test/**/*.test.ts",
     "icons": "node scripts/gen-icon.mjs",
-    "audio-helper": "x86_64-w64-mingw32-g++ -std=c++17 -O2 -o native/audio/qinglu-audio.exe native/audio/qinglu-audio.cpp -lole32 -luuid -lpropsys -static-libgcc -static-libstdc++",
+    "audio-helper": "x86_64-w64-mingw32-g++ -std=c++17 -O2 -o native/audio/lightrec-audio.exe native/audio/lightrec-audio.cpp -lole32 -luuid -lpropsys -static-libgcc -static-libstdc++",
     "dist": "npm run build && electron-builder --win --x64",
     "dist:dir": "npm run build && electron-builder --win --x64 --dir"
   },

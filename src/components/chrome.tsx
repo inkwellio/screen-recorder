@@ -6,7 +6,7 @@ export function TitleBar({ title, back = false, gear = false }: { title: string;
     <header className="titlebar">
       <div className="titlebar-side">
         {back ? (
-          <button className="icon-btn" aria-label="返回" onClick={() => void window.qinglu.backToSetup()}>
+          <button className="icon-btn" aria-label="返回" onClick={() => void window.lightrec.backToSetup()}>
             <IconBack />
           </button>
         ) : (
@@ -16,17 +16,17 @@ export function TitleBar({ title, back = false, gear = false }: { title: string;
       </div>
       <div className="titlebar-side">
         {gear && (
-          <button className="icon-btn" aria-label="设置" onClick={() => void window.qinglu.openSettings()}>
+          <button className="icon-btn" aria-label="设置" onClick={() => void window.lightrec.openSettings()}>
             <IconGear />
           </button>
         )}
-        <button className="icon-btn" aria-label="最小化" onClick={() => void window.qinglu.windowControl('minimize')}>
+        <button className="icon-btn" aria-label="最小化" onClick={() => void window.lightrec.windowControl('minimize')}>
           <IconMinus />
         </button>
-        <button className="icon-btn" aria-label="最大化" onClick={() => void window.qinglu.windowControl('maximize')}>
+        <button className="icon-btn" aria-label="最大化" onClick={() => void window.lightrec.windowControl('maximize')}>
           <IconSquare />
         </button>
-        <button className="icon-btn close" aria-label="关闭" onClick={() => void window.qinglu.windowControl('close')}>
+        <button className="icon-btn close" aria-label="关闭" onClick={() => void window.lightrec.windowControl('close')}>
           <IconClose />
         </button>
       </div>

@@ -21,7 +21,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
       }
       setHint(null)
       setListening(null)
-      void window.qinglu.updateSettings({ hotkeys: { ...state.settings.hotkeys, [listening]: accel } })
+      void window.lightrec.updateSettings({ hotkeys: { ...state.settings.hotkeys, [listening]: accel } })
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -56,7 +56,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
             <span>系统声音（输出设备）</span>
             <select
               value={state.settings.systemDeviceId}
-              onChange={(event) => void window.qinglu.updateSettings({ systemDeviceId: event.target.value })}
+              onChange={(event) => void window.lightrec.updateSettings({ systemDeviceId: event.target.value })}
             >
               {state.devices.system.length === 0 && <option value="">未检测到设备</option>}
               {state.devices.system.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
@@ -66,7 +66,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
             <span>麦克风（输入设备）</span>
             <select
               value={state.settings.micDeviceId}
-              onChange={(event) => void window.qinglu.updateSettings({ micDeviceId: event.target.value })}
+              onChange={(event) => void window.lightrec.updateSettings({ micDeviceId: event.target.value })}
             >
               {state.devices.mic.length === 0 && <option value="">未检测到设备</option>}
               {state.devices.mic.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
@@ -84,7 +84,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
           </div>
           <div className="path-row">
             <span>{state.settings.saveDir}</span>
-            <button type="button" onClick={() => void window.qinglu.pickDirectory()}>更改位置</button>
+            <button type="button" onClick={() => void window.lightrec.pickDirectory()}>更改位置</button>
           </div>
         </section>
 
@@ -100,7 +100,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
             <span>视频输入设备</span>
             <select
               value={state.settings.cameraDeviceId}
-              onChange={(event) => void window.qinglu.updateSettings({ cameraDeviceId: event.target.value })}
+              onChange={(event) => void window.lightrec.updateSettings({ cameraDeviceId: event.target.value })}
             >
               {state.devices.camera.length === 0 && <option value="">未检测到设备</option>}
               {state.devices.camera.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}

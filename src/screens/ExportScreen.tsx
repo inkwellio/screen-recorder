@@ -12,14 +12,14 @@ export function ExportScreen({ state }: { state: AppState }) {
   const [preset, setPreset] = useState<ExportPreset>(state.exportJob.preset ?? 'high')
   const [progress, setProgress] = useState(state.exportJob.progress)
 
-  useEffect(() => window.qinglu.onExportProgress(setProgress), [])
+  useEffect(() => window.lightrec.onExportProgress(setProgress), [])
   useEffect(() => setProgress(state.exportJob.progress), [state.exportJob.progress])
 
   if (!result) {
     return (
       <main className="export empty">
         <p>还没有可导出的录像</p>
-        <button type="button" className="text-btn" onClick={() => void window.qinglu.backToSetup()}>返回录制</button>
+        <button type="button" className="text-btn" onClick={() => void window.lightrec.backToSetup()}>返回录制</button>
       </main>
     )
   }
@@ -106,7 +106,7 @@ export function ExportScreen({ state }: { state: AppState }) {
           <div>
             <dt>保存路径</dt>
             <dd>
-              <button type="button" className="path-mini" onClick={() => void window.qinglu.pickDirectory()}>
+              <button type="button" className="path-mini" onClick={() => void window.lightrec.pickDirectory()}>
                 <IconFolder /> {state.settings.saveDir}
               </button>
             </dd>
@@ -117,13 +117,13 @@ export function ExportScreen({ state }: { state: AppState }) {
           type="button"
           className="export-btn"
           disabled={state.exportJob.status === 'running'}
-          onClick={() => void window.qinglu.exportVideo(preset)}
+          onClick={() => void window.lightrec.exportVideo(preset)}
         >
           <IconExport />
           {state.exportJob.status === 'running' ? `导出中 ${Math.round(progress * 100)}%` : '导出 MP4'}
         </button>
         {state.exportJob.status === 'done' && state.exportJob.outputPath && (
-          <button type="button" className="done-link" onClick={() => void window.qinglu.revealPath(state.exportJob.outputPath!)}>
+          <button type="button" className="done-link" onClick={() => void window.lightrec.revealPath(state.exportJob.outputPath!)}>
             已导出，打开所在位置
           </button>
         )}

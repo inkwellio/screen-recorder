@@ -12,6 +12,7 @@ export function defaultSaveDir(platform: string, videosDir: string): string {
   return path.join(videosDir, 'LightRec')
 }
 
+// Previous default folder from the 轻录 name. Compared only so an existing settings file still moves; never shown in the UI.
 const PREVIOUS_DEFAULT_DIRS = ['D:\\Videos\\轻录', 'D:/Videos/轻录']
 
 export function migrateSaveDir(saved: string, platform: string, videosDir: string): string {

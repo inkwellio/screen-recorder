@@ -14,7 +14,7 @@ export function RegionScreen() {
   const drag = useRef<{ mode: Drag; anchor: RegionRect; pointer: { x: number; y: number } } | null>(null)
 
   useEffect(() => {
-    void window.qinglu.getRegionInit().then((payload) => {
+    void window.lightrec.getRegionInit().then((payload) => {
       setInit(payload)
       setLock(payload.lockAspect)
       setRect(payload.region ?? centered(payload))
@@ -23,8 +23,8 @@ export function RegionScreen() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') void window.qinglu.cancelRegion()
-      if (event.key === 'Enter' && rect) void window.qinglu.confirmRegion(withDisplay(rect, init?.displays ?? []))
+      if (event.key === 'Escape') void window.lightrec.cancelRegion()
+      if (event.key === 'Enter' && rect) void window.lightrec.confirmRegion(withDisplay(rect, init?.displays ?? []))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -92,12 +92,12 @@ export function RegionScreen() {
           on={lock}
           onChange={(next) => {
             setLock(next)
-            void window.qinglu.setAspectLock(next)
+            void window.lightrec.setAspectLock(next)
             if (next) setRect((prev) => (prev ? enforceAspect(prev) : prev))
           }}
         />
-        <button type="button" className="ghost" onClick={() => void window.qinglu.cancelRegion()}>取消</button>
-        <button type="button" className="confirm" onClick={() => void window.qinglu.confirmRegion(withDisplay(rect, init.displays))}>
+        <button type="button" className="ghost" onClick={() => void window.lightrec.cancelRegion()}>取消</button>
+        <button type="button" className="confirm" onClick={() => void window.lightrec.confirmRegion(withDisplay(rect, init.displays))}>
           <IconCheck /> 确认区域
         </button>
       </div>

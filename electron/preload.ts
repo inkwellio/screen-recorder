@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { QingluBridge } from '../shared/bridge'
+import type { LightRecBridge } from '../shared/bridge'
 import type { AppState, CursorEvent, DraftConfig, ExportPreset, RegionInit, RegionRect, Settings, WindowInfo } from '../shared/types'
 
 function listen<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -10,7 +10,7 @@ function listen<T>(channel: string, cb: (payload: T) => void): () => void {
   }
 }
 
-const api: QingluBridge = {
+const api: LightRecBridge = {
   getState: (): Promise<AppState> => ipcRenderer.invoke('state:get'),
   updateDraft: (patch: Partial<DraftConfig>): Promise<AppState> => ipcRenderer.invoke('state:update-draft', patch),
   updateSettings: (patch: Partial<Settings>): Promise<AppState> => ipcRenderer.invoke('state:update-settings', patch),
@@ -42,4 +42,4 @@ const api: QingluBridge = {
   onCursor: (cb: (event: CursorEvent) => void): (() => void) => listen('cursor', cb),
 }
 
-contextBridge.exposeInMainWorld('qinglu', api)
+contextBridge.exposeInMainWorld('lightrec', api)

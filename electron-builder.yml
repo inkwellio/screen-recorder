@@ -1,4 +1,4 @@
-appId: io.inkwell.qinglu
+appId: io.inkwell.lightrec
 productName: LightRec
 executableName: LightRec
 copyright: Copyright © 2026 inkwellio
@@ -13,8 +13,8 @@ asarUnpack:
   - "**/node_modules/ffmpeg-static/**"
   - "**/node_modules/ffprobe-static/**"
 extraResources:
-  - from: native/audio/qinglu-audio.exe
-    to: audio/qinglu-audio.exe
+  - from: native/audio/lightrec-audio.exe
+    to: audio/lightrec-audio.exe
   - from: vendor/win/ffmpeg.exe
     to: ffmpeg/ffmpeg.exe
 win:
