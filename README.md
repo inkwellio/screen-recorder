@@ -51,7 +51,7 @@ npm run dist
 
 使用 electron-builder 打 NSIS x64 安装包，产物在 `release/`。`npm run dist:dir` 只生成免安装目录。
 
-安装包里的应用名是「轻录」。Windows 音频采集依赖随包的 `qinglu-audio.exe`（源码在 `native/audio/`，可用 `npm run audio-helper` 和 mingw-w64 重新编译）。
+安装包里的应用名是「轻录」。Windows 音频采集依赖随包的 `qinglu-audio.exe`（源码在 `native/audio/`，可用 `npm run audio-helper` 和 mingw-w64 重新编译）。Windows 版 FFmpeg 放在 `vendor/win/ffmpeg.exe`（ffmpeg-static `b6.1.1`，含 `ddagrab`、`gdigrab`、`dshow`），在 Linux 上打包时也会打进安装包。在 Windows 上直接 `npm install` 时，`ffmpeg-static` 会另外下载本机二进制，开发运行优先用 `vendor/win/ffmpeg.exe`。
 
 ## 录制和导出
 

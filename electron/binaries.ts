@@ -9,8 +9,17 @@ export function unpackAsar(binaryPath: string): string {
 }
 
 export function resolveFfmpeg(): string {
+  if (process.platform === 'win32') {
+    const candidates = [
+      path.join(__dirname, '../../vendor/win/ffmpeg.exe'),
+      path.join(process.resourcesPath || '', 'ffmpeg', 'ffmpeg.exe'),
+    ]
+    for (const candidate of candidates) {
+      if (candidate && fs.existsSync(candidate)) return candidate
+    }
+  }
   const found = unpackAsar(ffmpegStatic as unknown as string)
-  if (!found || !fs.existsSync(found)) throw new Error('找不到 ffmpeg-static 可执行文件')
+  if (!found || !fs.existsSync(found)) throw new Error('找不到 ffmpeg 可执行文件')
   return found
 }
 

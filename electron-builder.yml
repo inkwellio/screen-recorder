@@ -15,6 +15,8 @@ asarUnpack:
 extraResources:
   - from: native/audio/qinglu-audio.exe
     to: audio/qinglu-audio.exe
+  - from: vendor/win/ffmpeg.exe
+    to: ffmpeg/ffmpeg.exe
 win:
   target:
     - target: nsis
