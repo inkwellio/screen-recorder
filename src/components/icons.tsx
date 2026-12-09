@@ -1,0 +1,70 @@
+import type { SVGProps } from 'react'
+
+type IconProps = SVGProps<SVGSVGElement>
+
+function base(props: IconProps) {
+  return {
+    width: 18,
+    height: 18,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.7,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    ...props,
+  }
+}
+
+export const IconMonitor = (props: IconProps) => (
+  <svg {...base(props)}><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>
+)
+export const IconRegion = (props: IconProps) => (
+  <svg {...base(props)}><path d="M8 4H5a1 1 0 0 0-1 1v3M16 4h3a1 1 0 0 1 1 1v3M8 20H5a1 1 0 0 1-1-1v-3M16 20h3a1 1 0 0 0 1-1v-3" /></svg>
+)
+export const IconWindow = (props: IconProps) => (
+  <svg {...base(props)}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 9h18" /></svg>
+)
+export const IconAudio = (props: IconProps) => (
+  <svg {...base(props)}><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" /></svg>
+)
+export const IconSpeaker = (props: IconProps) => (
+  <svg {...base(props)}><path d="M4 10v4h3l4 3V7L7 10H4z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" /></svg>
+)
+export const IconMic = (props: IconProps) => (
+  <svg {...base(props)}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M8 21h8" /></svg>
+)
+export const IconCamera = (props: IconProps) => (
+  <svg {...base(props)}><path d="M4 8h3l2-2h6l2 2h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" /><circle cx="12" cy="13" r="3.2" /></svg>
+)
+export const IconMouse = (props: IconProps) => (
+  <svg {...base(props)}><rect x="7" y="3" width="10" height="18" rx="5" /><path d="M12 7v3" /></svg>
+)
+export const IconGear = (props: IconProps) => (
+  <svg {...base(props)}><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18" /></svg>
+)
+export const IconBack = (props: IconProps) => (
+  <svg {...base(props)}><path d="M15 5 8 12l7 7" /></svg>
+)
+export const IconMinus = (props: IconProps) => <svg {...base(props)}><path d="M5 12h14" /></svg>
+export const IconSquare = (props: IconProps) => <svg {...base(props)}><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+export const IconClose = (props: IconProps) => <svg {...base(props)}><path d="M6 6l12 12M18 6 6 18" /></svg>
+export const IconFolder = (props: IconProps) => (
+  <svg {...base(props)}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" /></svg>
+)
+export const IconPlay = (props: IconProps) => <svg {...base(props)} fill="currentColor" stroke="none"><path d="M9 7.5v9l8-4.5-8-4.5z" /></svg>
+export const IconPause = (props: IconProps) => <svg {...base(props)}><path d="M9 7v10M15 7v10" /></svg>
+export const IconStop = (props: IconProps) => <svg {...base(props)} fill="currentColor" stroke="none"><rect x="7" y="7" width="10" height="10" rx="1.5" /></svg>
+export const IconCheck = (props: IconProps) => <svg {...base(props)}><path d="M5 12.5 9.2 17 19 7" /></svg>
+export const IconLock = (props: IconProps) => (
+  <svg {...base(props)}><rect x="6" y="11" width="12" height="8" rx="2" /><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" /></svg>
+)
+export const IconHotkey = (props: IconProps) => (
+  <svg {...base(props)}><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M12 10h.01M17 10h.01M8 14h8" /></svg>
+)
+export const IconSave = (props: IconProps) => (
+  <svg {...base(props)}><path d="M6 4h9l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" /><path d="M8 4v5h7M8 20v-6h8v6" /></svg>
+)
+export const IconExport = (props: IconProps) => (
+  <svg {...base(props)}><path d="M12 4v10M8 8l4-4 4 4" /><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" /></svg>
+)

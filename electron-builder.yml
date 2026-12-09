@@ -1,0 +1,40 @@
+appId: io.inkwell.qinglu
+productName: 轻录
+executableName: Qinglu
+copyright: Copyright © 2026 inkwellio
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+asarUnpack:
+  - "**/node_modules/ffmpeg-static/**"
+  - "**/node_modules/ffprobe-static/**"
+extraResources:
+  - from: native/audio/qinglu-audio.exe
+    to: audio/qinglu-audio.exe
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: Qinglu-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: 轻录
+  uninstallDisplayName: 轻录
+  installerLanguages:
+    - zh_CN
+  language: 2052
+linux:
+  target:
+    - AppImage
+  icon: build/icon.png
+  category: Video
+  artifactName: Qinglu-${version}.${ext}
+npmRebuild: false
