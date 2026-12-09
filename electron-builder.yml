@@ -1,0 +1,42 @@
+appId: io.inkwell.lightrec
+productName: LightRec
+executableName: LightRec
+copyright: Copyright © 2026 inkwellio
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+asarUnpack:
+  - "**/node_modules/ffmpeg-static/**"
+  - "**/node_modules/ffprobe-static/**"
+extraResources:
+  - from: native/audio/lightrec-audio.exe
+    to: audio/lightrec-audio.exe
+  - from: vendor/win/ffmpeg.exe
+    to: ffmpeg/ffmpeg.exe
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: LightRec-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: LightRec
+  uninstallDisplayName: LightRec
+  installerLanguages:
+    - zh_CN
+  language: 2052
+linux:
+  target:
+    - AppImage
+  icon: build/icon.png
+  category: Video
+  artifactName: LightRec-${version}.${ext}
+npmRebuild: false

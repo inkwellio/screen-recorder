@@ -1,0 +1,40 @@
+{
+  "name": "lightrec",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LightRec — Windows 桌面录屏",
+  "author": "inkwellio",
+  "main": "dist-electron/electron/main.js",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build:electron && npm run build:renderer",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:renderer": "vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "start": "npm run build && electron .",
+    "test": "tsx --test test/**/*.test.ts",
+    "icons": "node scripts/gen-icon.mjs",
+    "audio-helper": "x86_64-w64-mingw32-g++ -std=c++17 -O2 -o native/audio/lightrec-audio.exe native/audio/lightrec-audio.cpp -lole32 -luuid -lpropsys -static-libgcc -static-libstdc++",
+    "dist": "npm run build && electron-builder --win --x64",
+    "dist:dir": "npm run build && electron-builder --win --x64 --dir"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.3.0",
+    "ffprobe-static": "^3.1.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/noto-sans-sc": "^5.2.10",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2"
+  }
+}

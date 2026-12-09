@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { buildAttempts } from '../electron/attempts'
+import { ByteQueue } from '../electron/audio-feed'
+import { parseDshowList, parseWasapiList } from '../electron/devices'
+import { buildExportArgs, buildRecordArgs, concatList, describeResolution, even } from '../electron/plan'
+
+describe('record plan', () => {
+  it('builds a Windows ddagrab capture with two audio tracks and a circular camera', () => {
+    const args = buildRecordArgs({
+      fps: 60,
+      video: { type: 'ddagrab', outputIndex: 1, offsetX: 10, offsetY: 20, width: 1920, height: 1080, drawMouse: true },
+      pip: { type: 'dshow', device: 'Logitech StreamCam', shape: 'circle', position: 'br', sizePx: 320, marginPx: 24 },
+      audio: {
+        type: 'pcm',
+        channels: 4,
+        pipe: { kind: 'named', path: '\\\\.\\pipe\\lightrec-test' },
+        system: { volume: 85 },
+        mic: { volume: 78 },
+      },
+      encoder: 'libx264',
+      output: 'C:\\Videos\\seg.mp4',
+      fragment: true,
+    })
+    const joined = args.join('\n')
+    assert.match(joined, /ddagrab=output_idx=1/)
+    assert.match(joined, /hwdownload/)
+    assert.match(joined, /video_size=1920x1080/)
+    assert.match(joined, /geq=/)
+    assert.match(joined, /pan=stereo\|c0=c2\|c1=c3/)
+    assert.match(joined, /volume=0\.85/)
+    assert.match(joined, /volume=0\.78/)
+    assert.match(joined, /title=系统声音/)
+    assert.match(joined, /title=麦克风/)
+    assert.match(joined, /frag_keyframe\+empty_moov\+default_base_moof/)
+    assert.match(joined, /fullrange=on/)
+    assert.match(joined, /-crf\n14/)
+    assert.equal(args.at(-1), 'C:\\Videos\\seg.mp4')
+  })
+
+  it('builds an x11grab command and keeps a single system track', () => {
+    const args = buildRecordArgs({
+      fps: 30,
+      video: { type: 'x11grab', display: ':1', offsetX: 0, offsetY: 40, width: 1280, height: 720, drawMouse: true },
+      audio: { type: 'devices', system: { kind: 'pulse', device: 'alsa_output.monitor', volume: 100 }, mic: null },
+      encoder: 'libx264',
+      output: '/tmp/out.mp4',
+      fragment: true,
+    })
+    const joined = args.join(' ')
+    assert.match(joined, /:1\.0\+0,40/)
+    assert.match(joined, /alsa_output\.monitor/)
+    assert.match(joined, /title=系统声音/)
+    assert.equal(joined.includes('title=麦克风'), false)
+  })
+
+  it('exports YouTube-safe limited range and near-lossless full range', () => {
+    const high = buildExportArgs({ input: 'in.mp4', output: 'out.mp4', preset: 'high', hasAudio: true })
+    assert.match(high.join(' '), /crf 18/)
+    assert.ok(high.includes('tv'))
+    assert.match(high.join(' '), /out_range=tv/)
+    assert.ok(high.includes('aac'))
+    assert.ok(high.includes('+faststart'))
+    const source = buildExportArgs({ input: 'in.mp4', output: 'master.mp4', preset: 'source', hasAudio: false })
+    assert.match(source.join(' '), /crf 6/)
+    assert.ok(source.includes('pc'))
+    assert.match(source.join(' '), /fullrange=on/)
+    assert.equal(source.includes('aac'), false)
+  })
+
+  it('orders Windows capture attempts with ddagrab before gdigrab', () => {
+    const attempts = buildAttempts({
+      platform: 'win32',
+      mode: 'region',
+      fps: 60,
+      absoluteX: 100,
+      absoluteY: 200,
+      relativeX: 10,
+      relativeY: 20,
+      width: 1920,
+      height: 1080,
+      outputIndex: 0,
+      display: ':0',
+      drawMouse: true,
+      pip: null,
+      audio: { type: 'none' },
+      output: 'out.mp4',
+      caps: { nvenc: true, qsv: false, amf: false, ddagrab: true, gdigrab: true, x11grab: false },
+    })
+    assert.equal(attempts[0].request.video.type, 'ddagrab')
+    assert.equal(attempts[0].request.encoder, 'nvenc')
+    assert.ok(attempts.some((item) => item.request.video.type === 'gdigrab' && item.request.encoder === 'libx264'))
+    const ddagrab = attempts.find((item) => item.request.video.type === 'ddagrab')
+    assert.equal(ddagrab?.request.video.offsetX, 10)
+    const gdi = attempts.find((item) => item.request.video.type === 'gdigrab')
+    assert.equal(gdi?.request.video.offsetX, 100)
+  })
+})
+
+describe('helpers', () => {
+  it('parses device lists and resolution labels', () => {
+    const dshow = parseDshowList(`
+DirectShow video devices
+ "Integrated Camera"
+    Alternative name "@device_pnp_camera"
+DirectShow audio devices
+ "Microphone (Shure MV7 USB)"
+ "Stereo Mix (Realtek)"
+`)
+    assert.deepEqual(dshow.video, ['Integrated Camera'])
+    assert.deepEqual(dshow.audio, ['Microphone (Shure MV7 USB)', 'Stereo Mix (Realtek)'])
+    const wasapi = parseWasapiList('noise [{"id":"{1}","name":"扬声器","flow":"render","default":true},{"id":"{2}","name":"麦克风","flow":"capture"}]')
+    assert.equal(wasapi.system[0].name, '扬声器')
+    assert.equal(wasapi.mic[0].kind, 'mic')
+    assert.equal(describeResolution(3840, 2160), '原生 4K')
+    assert.equal(even(1921), 1920)
+    assert.match(concatList(["D:\\Videos\\LightRec\\a.mp4"]), /file 'D:\/Videos\/LightRec\/a.mp4'/)
+  })
+
+  it('reads stereo frames and drops stale audio', () => {
+    const queue = new ByteQueue(8)
+    const sample = Buffer.alloc(4)
+    sample.writeInt16LE(1000, 0)
+    sample.writeInt16LE(-1000, 2)
+    queue.push(sample)
+    queue.push(sample)
+    queue.push(sample)
+    assert.ok(queue.size <= 8)
+    const [left, right] = queue.readStereo()
+    assert.equal(left, 1000)
+    assert.equal(right, -1000)
+    assert.equal(queue.readStereo()[0], 1000)
+    assert.deepEqual(queue.readStereo(), [0, 0])
+  })
+})
