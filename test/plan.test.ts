@@ -114,7 +114,7 @@ DirectShow audio devices
     assert.equal(wasapi.mic[0].kind, 'mic')
     assert.equal(describeResolution(3840, 2160), '原生 4K')
     assert.equal(even(1921), 1920)
-    assert.match(concatList(["D:\\Videos\\轻录\\a.mp4"]), /file 'D:\/Videos\/轻录\/a.mp4'/)
+    assert.match(concatList(["D:\\Videos\\LightRec\\a.mp4"]), /file 'D:\/Videos\/LightRec\/a.mp4'/)
   })
 
   it('reads stereo frames and drops stale audio', () => {

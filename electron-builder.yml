@@ -1,6 +1,6 @@
 appId: io.inkwell.qinglu
-productName: 轻录
-executableName: Qinglu
+productName: LightRec
+executableName: LightRec
 copyright: Copyright © 2026 inkwellio
 directories:
   output: release
@@ -23,13 +23,13 @@ win:
       arch:
         - x64
   icon: build/icon.ico
-  artifactName: Qinglu-Setup-${version}.${ext}
+  artifactName: LightRec-Setup-${version}.${ext}
 nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
-  shortcutName: 轻录
-  uninstallDisplayName: 轻录
+  shortcutName: LightRec
+  uninstallDisplayName: LightRec
   installerLanguages:
     - zh_CN
   language: 2052
@@ -38,5 +38,5 @@ linux:
     - AppImage
   icon: build/icon.png
   category: Video
-  artifactName: Qinglu-${version}.${ext}
+  artifactName: LightRec-${version}.${ext}
 npmRebuild: false

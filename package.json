@@ -2,7 +2,7 @@
   "name": "qinglu",
   "version": "0.1.0",
   "private": true,
-  "description": "轻录 — Windows 桌面录屏",
+  "description": "LightRec — Windows 桌面录屏",
   "author": "inkwellio",
   "main": "dist-electron/electron/main.js",
   "scripts": {
