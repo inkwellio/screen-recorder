@@ -69,7 +69,7 @@ export async function startAudioPump(options: {
   if (!wantSystem && !wantMic) return null
 
   const channels: 2 | 4 = wantSystem && wantMic ? 4 : 2
-  const pipeName = `qinglu-${process.pid}-${Date.now()}`
+  const pipeName = `lightrec-${process.pid}-${Date.now()}`
   const pipePath = `\\\\.\\pipe\\${pipeName}`
   const sysQ = new ByteQueue()
   const micQ = new ByteQueue()

@@ -31,9 +31,9 @@ export function resolveFfprobe(): string {
 
 export function resolveAudioHelper(resourcesPath: string, appPath: string): string | null {
   const candidates = [
-    path.join(resourcesPath, 'audio', 'qinglu-audio.exe'),
-    path.join(appPath, 'native', 'audio', 'qinglu-audio.exe'),
-    path.join(__dirname, '../../native/audio/qinglu-audio.exe'),
+    path.join(resourcesPath, 'audio', 'lightrec-audio.exe'),
+    path.join(appPath, 'native', 'audio', 'lightrec-audio.exe'),
+    path.join(__dirname, '../../native/audio/lightrec-audio.exe'),
   ]
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null
 }

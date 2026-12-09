@@ -1,8 +1,8 @@
-import type { QingluBridge } from '../shared/bridge'
+import type { LightRecBridge } from '../shared/bridge'
 
 declare global {
   interface Window {
-    qinglu: QingluBridge
+    lightrec: LightRecBridge
   }
 }
 

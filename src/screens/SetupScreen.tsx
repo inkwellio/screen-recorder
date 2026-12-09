@@ -13,7 +13,7 @@ const positions: Array<{ id: PipPosition; label: string }> = [
 
 export function SetupScreen({ state }: { state: AppState }) {
   const { draft } = state
-  const patch = (next: Partial<AppState['draft']>) => void window.qinglu.updateDraft(next)
+  const patch = (next: Partial<AppState['draft']>) => void window.lightrec.updateDraft(next)
   const size = captureLabel(draft, state.displays)
   const micName = state.devices.mic.find((item) => item.id === state.settings.micDeviceId)?.name ?? '未检测到麦克风'
   const cameraName = state.devices.camera.find((item) => item.id === state.settings.cameraDeviceId)?.name ?? '未检测到摄像头'
@@ -22,7 +22,7 @@ export function SetupScreen({ state }: { state: AppState }) {
 
   const chooseMode = (mode: CaptureMode) => {
     if (mode === 'region' && draft.mode === 'region') {
-      void window.qinglu.openRegion()
+      void window.lightrec.openRegion()
       return
     }
     if (mode === 'window') {
@@ -160,7 +160,7 @@ export function SetupScreen({ state }: { state: AppState }) {
             className="res-chip"
             title={draft.mode === 'region' ? '点击重新选择区域' : undefined}
             onClick={() => {
-              if (draft.mode === 'region') void window.qinglu.openRegion()
+              if (draft.mode === 'region') void window.lightrec.openRegion()
             }}
           >
             {size.text}
@@ -177,7 +177,7 @@ export function SetupScreen({ state }: { state: AppState }) {
         <button
           type="button"
           className={busy ? 'record-btn busy' : 'record-btn'}
-          onClick={() => void (busy ? window.qinglu.stopRecording() : window.qinglu.startRecording())}
+          onClick={() => void (busy ? window.lightrec.stopRecording() : window.lightrec.startRecording())}
         >
           <i />
           {busy ? '停止录制' : '开始录制'}
@@ -254,7 +254,7 @@ function WindowPicker({
 }) {
   const [items, setItems] = useState<WindowInfo[] | null>(null)
   useEffect(() => {
-    void window.qinglu.listWindows().then(setItems)
+    void window.lightrec.listWindows().then(setItems)
   }, [])
   return (
     <div className="modal-back" onClick={onClose}>

@@ -14,7 +14,7 @@ describe('record plan', () => {
       audio: {
         type: 'pcm',
         channels: 4,
-        pipe: { kind: 'named', path: '\\\\.\\pipe\\qinglu-test' },
+        pipe: { kind: 'named', path: '\\\\.\\pipe\\lightrec-test' },
         system: { volume: 85 },
         mic: { volume: 78 },
       },

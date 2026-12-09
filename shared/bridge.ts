@@ -9,7 +9,7 @@ import type {
   WindowInfo,
 } from './types'
 
-export interface QingluBridge {
+export interface LightRecBridge {
   getState: () => Promise<AppState>
   updateDraft: (patch: Partial<DraftConfig>) => Promise<AppState>
   updateSettings: (patch: Partial<Settings>) => Promise<AppState>

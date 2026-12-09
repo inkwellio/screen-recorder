@@ -10,7 +10,7 @@ import { buildExportArgs, buildRecordArgs, type RecordRequest } from '../electro
 
 const ffmpeg = resolveFfmpeg()
 const ffprobe = resolveFfprobe()
-const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qinglu-'))
+const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lightrec-'))
 
 function withDuration(args: string[], seconds: number): string[] {
   return [...args.slice(0, -1), '-t', String(seconds), args[args.length - 1]]

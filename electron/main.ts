@@ -36,7 +36,7 @@ protocol.registerSchemesAsPrivileged([
 
 if (process.platform === 'linux') app.commandLine.appendSwitch('enable-transparent-visuals')
 app.setName('LightRec')
-app.setAppUserModelId('io.inkwell.qinglu')
+app.setAppUserModelId('io.inkwell.lightrec')
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) app.quit()
@@ -104,7 +104,7 @@ function protect(win: BrowserWindow): void {
 }
 
 function load(win: BrowserWindow, view: string): void {
-  const dev = process.env.QINGLU_DEV_SERVER
+  const dev = process.env.LIGHTREC_DEV_SERVER
   if (dev) void win.loadURL(`${dev}?view=${encodeURIComponent(view)}`)
   else void win.loadFile(path.join(__dirname, '../../dist/index.html'), { query: { view } })
 }
@@ -709,7 +709,7 @@ async function finishCountdown(): Promise<void> {
     state.warning = `无法创建 ${requestedDir}，已改用 ${saveDir}`
   }
   session = {
-    dir: ensureDir(path.join(saveDir, '.qinglu', 'sessions', named.id)),
+    dir: ensureDir(path.join(saveDir, '.lightrec', 'sessions', named.id)),
     id: named.id,
     filename: named.filename,
     segments: [],
@@ -938,9 +938,9 @@ function registerIpc(): void {
       thumbnailSize: { width: 480, height: 270 },
       fetchWindowIcons: true,
     })
-    const hidden = new Set(['LightRec', 'LightRec-region', 'LightRec-bar', 'LightRec-countdown', 'LightRec-cursor', '轻录', '轻录-region', '轻录-bar', '轻录-countdown', '轻录-cursor'])
+    const hidden = new Set(['LightRec', 'LightRec-region', 'LightRec-bar', 'LightRec-countdown', 'LightRec-cursor'])
     return sources
-      .filter((source) => source.name && !hidden.has(source.name) && !source.name.startsWith('LightRec') && !source.name.startsWith('轻录'))
+      .filter((source) => source.name && !hidden.has(source.name) && !source.name.startsWith('LightRec'))
       .map((source) => ({
         id: source.id,
         name: source.name,
@@ -1134,7 +1134,7 @@ async function boot(): Promise<void> {
   ffprobeBin = resolveFfprobe()
   helperPath = resolveAudioHelper(process.resourcesPath, app.getAppPath())
   storeFile = path.join(app.getPath('userData'), 'settings.json')
-  logFile = path.join(app.getPath('userData'), 'qinglu.log')
+  logFile = path.join(app.getPath('userData'), 'lightrec.log')
   const persisted = loadPersisted(storeFile, process.platform, app.getPath('videos'))
   state = {
     view: 'setup',

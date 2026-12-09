@@ -1,12 +1,12 @@
-// qinglu-audio — WASAPI helper for LightRec.
+// lightrec-audio — WASAPI helper for LightRec.
 //
-//   qinglu-audio list
+//   lightrec-audio list
 //       JSON array of active endpoints on stdout.
-//   qinglu-audio loopback [device-id|default]
+//   lightrec-audio loopback [device-id|default]
 //       Raw s16le stereo 48 kHz of the render endpoint (loopback) on stdout.
-//   qinglu-audio mic [device-id|default]
+//   lightrec-audio mic [device-id|default]
 //       Raw s16le stereo 48 kHz of a capture endpoint on stdout.
-//   qinglu-audio mouse
+//   lightrec-audio mouse
 //       JSON lines of global mouse moves/clicks (physical pixels) on stdout.
 //
 // Logs go to stderr. Capture modes exit when stdout is closed.
@@ -75,7 +75,7 @@ static std::string json_escape(const std::string& in) {
     return o;
 }
 
-static void loge(const char* msg) { fprintf(stderr, "qinglu-audio: %s\n", msg); }
+static void loge(const char* msg) { fprintf(stderr, "lightrec-audio: %s\n", msg); }
 
 struct ParsedFmt {
     int rate = 0;
@@ -279,10 +279,10 @@ static int capture(bool loopback, const wchar_t* deviceId) {
             return 3;
         }
         fmt = parse_fmt(mix);
-        fprintf(stderr, "qinglu-audio: using mix format %d Hz %d ch %d bit %s\n", fmt.rate, fmt.channels,
+        fprintf(stderr, "lightrec-audio: using mix format %d Hz %d ch %d bit %s\n", fmt.rate, fmt.channels,
                 fmt.bits, fmt.isFloat ? "float" : "pcm");
     } else {
-        fprintf(stderr, "qinglu-audio: using 48000 Hz stereo s16\n");
+        fprintf(stderr, "lightrec-audio: using 48000 Hz stereo s16\n");
     }
 
     IAudioCaptureClient* captureClient = nullptr;
@@ -479,7 +479,7 @@ static int mouse_hook() {
 }
 
 static void usage() {
-    fprintf(stderr, "usage: qinglu-audio list | loopback [id] | mic [id] | mouse\n");
+    fprintf(stderr, "usage: lightrec-audio list | loopback [id] | mic [id] | mouse\n");
 }
 
 int main(int argc, char** argv) {
