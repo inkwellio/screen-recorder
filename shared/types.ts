@@ -152,6 +152,8 @@ export interface AppState {
   /** Detected hardware, or null until the first detection finishes. */
   machine: MachineProfile | null
   machineDetecting: boolean
+  /** True until the first device listing after startup finishes. */
+  devicesLoading: boolean
 }
 
 export interface CursorEvent {

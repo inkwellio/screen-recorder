@@ -17,9 +17,12 @@ export function SetupScreen({ state }: { state: AppState }) {
   const { draft } = state
   const patch = (next: Partial<AppState['draft']>) => void window.lightrec.updateDraft(next)
   const size = captureLabel(draft, state.displays)
-  const micName = state.devices.mic.find((item) => item.id === state.settings.micDeviceId)?.name ?? '未检测到麦克风'
-  const systemName = state.devices.system.find((item) => item.id === state.settings.systemDeviceId)?.name ?? '默认输出设备'
-  const cameraName = state.devices.camera.find((item) => item.id === state.settings.cameraDeviceId)?.name ?? '未检测到摄像头'
+  const loading = state.devicesLoading
+  const deviceName = (list: AppState['devices']['mic'], id: string, missing: string) =>
+    list.find((item) => item.id === id)?.name ?? (loading ? '正在读取设备…' : missing)
+  const micName = deviceName(state.devices.mic, state.settings.micDeviceId, '未检测到麦克风')
+  const systemName = deviceName(state.devices.system, state.settings.systemDeviceId, '默认输出设备')
+  const cameraName = deviceName(state.devices.camera, state.settings.cameraDeviceId, '未检测到摄像头')
   const [picker, setPicker] = useState(false)
   const busy = state.recording.status === 'recording' || state.recording.status === 'countdown' || state.recording.status === 'finalizing'
   const mode: CaptureMode = draft.mode
@@ -99,6 +102,7 @@ export function SetupScreen({ state }: { state: AppState }) {
             draft={draft}
             displays={state.displays}
             cameraName={cameraName}
+            devicesLoading={loading}
             onPickWindow={() => setPicker(true)}
             onPickRegion={() => void window.lightrec.openRegion()}
           />
@@ -343,12 +347,14 @@ function CapturePreview({
   draft,
   displays,
   cameraName,
+  devicesLoading,
   onPickWindow,
   onPickRegion,
 }: {
   draft: DraftConfig
   displays: DisplayInfo[]
   cameraName: string
+  devicesLoading: boolean
   onPickWindow: () => void
   onPickRegion: () => void
 }) {
@@ -362,7 +368,7 @@ function CapturePreview({
     <div className="preview-wrap">
       <div className={`screen mode-${draft.cameraOnly ? 'camera' : draft.mode}`} style={{ ['--ar' as string]: String(ratio) }}>
         {draft.cameraOnly ? (
-          <CameraPreview deviceName={cameraName} shape="square" enabled className="cam-full" />
+          <CameraPreview deviceName={cameraName} shape="square" enabled={!devicesLoading} className="cam-full" />
         ) : (
           <>
             <div className="wallpaper" />
@@ -380,7 +386,7 @@ function CapturePreview({
               {draft.mode === 'region' && <span className="corner-marks" aria-hidden />}
               {camera && (
                 <div className={`pip ${draft.pipShape}`} style={pipStyle(draft, frame)}>
-                  <CameraPreview deviceName={cameraName} shape={draft.pipShape} enabled={draft.cameraEnabled} className="cam-fill" />
+                  <CameraPreview deviceName={cameraName} shape={draft.pipShape} enabled={draft.cameraEnabled && !devicesLoading} className="cam-fill" />
                 </div>
               )}
             </div>
