@@ -34,6 +34,7 @@ export interface LightRecBridge {
   revealPath: (target: string) => Promise<void>
   backToSetup: () => Promise<void>
   openSettings: () => Promise<void>
+  redetectMachine: () => Promise<void>
   windowControl: (action: 'minimize' | 'maximize' | 'close') => Promise<void>
   onState: (cb: (state: AppState) => void) => () => void
   onTick: (cb: (elapsedMs: number) => void) => () => void

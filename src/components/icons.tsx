@@ -68,3 +68,9 @@ export const IconSave = (props: IconProps) => (
 export const IconExport = (props: IconProps) => (
   <svg {...base(props)}><path d="M12 4v10M8 8l4-4 4 4" /><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" /></svg>
 )
+export const IconText = (props: IconProps) => (
+  <svg {...base(props)}><path d="M5 7V5h14v2M12 5v14M9 19h6" /></svg>
+)
+export const IconChip = (props: IconProps) => (
+  <svg {...base(props)}><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3M10 10h4v4h-4z" /></svg>
+)

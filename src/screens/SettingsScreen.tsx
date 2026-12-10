@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AppState, DeviceInfo, Hotkeys } from '../../shared/types'
 import { Keys } from '../components/chrome'
-import { IconAudio, IconCamera, IconFolder, IconHotkey, IconMic, IconSave, IconSpeaker } from '../components/icons'
+import { IconAudio, IconCamera, IconChip, IconFolder, IconHotkey, IconMic, IconSave, IconSpeaker } from '../components/icons'
 import { Select } from '../components/Select'
+import { ENCODER_NAMES, TIER_NAMES } from '../../shared/quality'
 import { acceleratorFromEvent } from '../lib/format'
 
 export function SettingsScreen({ state }: { state: AppState }) {
@@ -145,9 +146,46 @@ export function SettingsScreen({ state }: { state: AppState }) {
             />
           </section>
 
+          <MachineCard state={state} />
         </div>
       </div>
     </main>
+  )
+}
+
+function MachineCard({ state }: { state: AppState }) {
+  const machine = state.machine
+  const detecting = state.machineDetecting
+  const encoders = machine?.h264.length
+    ? machine.h264.map((encoder) => ENCODER_NAMES[encoder]).join('、') + (machine.hevc.length ? ' · 支持 HEVC' : '')
+    : '不可用，使用软件编码'
+  return (
+    <section className="card">
+      <div className="card-h">
+        <div className="card-title">
+          <span className="icon-blob"><IconChip /></span>
+          <span>
+            本机配置
+            <small>自动画质根据这些信息选择帧率与色度</small>
+          </span>
+        </div>
+        <button type="button" className="btn-ghost" disabled={detecting} onClick={() => void window.lightrec.redetectMachine()}>
+          {detecting ? '检测中…' : '重新检测'}
+        </button>
+      </div>
+      {!machine ? (
+        <p className="sub-hint">{detecting ? '正在试编码并测试处理器性能，大约需要几秒钟…' : '尚未检测'}</p>
+      ) : (
+        <dl className="out-spec machine">
+          <div><dt>处理器</dt><dd title={machine.cpuModel}>{machine.cpuModel} · {machine.threads} 线程</dd></div>
+          <div><dt>显卡</dt><dd title={machine.gpuName}>{machine.gpuName}</dd></div>
+          <div><dt>内存</dt><dd>{machine.memoryGb} GB</dd></div>
+          <div><dt>硬件编码</dt><dd title={encoders}>{encoders}</dd></div>
+          <div><dt>软件编码</dt><dd>1080p 约 {machine.x264Fps1080} fps</dd></div>
+          <div><dt>性能档位</dt><dd><span className={`tier ${machine.tier}`}>{TIER_NAMES[machine.tier]}</span></dd></div>
+        </dl>
+      )}
+    </section>
   )
 }
 

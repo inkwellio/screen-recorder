@@ -30,11 +30,20 @@ export function startExport(options: {
   output: string
   preset: ExportPreset
   hasAudio: boolean
+  fps?: number
+  chroma444?: boolean
   durationSec: number
   onProgress: (progress: number) => void
   log: (line: string) => void
 }): ExportHandle {
-  const args = buildExportArgs({ input: options.input, output: options.output, preset: options.preset, hasAudio: options.hasAudio })
+  const args = buildExportArgs({
+    input: options.input,
+    output: options.output,
+    preset: options.preset,
+    hasAudio: options.hasAudio,
+    fps: options.fps,
+    chroma444: options.chroma444,
+  })
   options.log(`export ${args.join(' ')}`)
   const proc = spawn(options.ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   let cancelled = false

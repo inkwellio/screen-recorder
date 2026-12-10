@@ -1,9 +1,27 @@
+import type { MachineProfile } from './quality'
+
 export type CaptureMode = 'screen' | 'region' | 'window'
 export type PipPosition = 'tl' | 'tr' | 'bl' | 'br'
 export type PipShape = 'circle' | 'square'
 export type AppView = 'setup' | 'settings' | 'export'
 export type RecordStatus = 'idle' | 'countdown' | 'recording' | 'paused' | 'finalizing'
 export type ExportPreset = 'high' | 'source'
+/** A fixed frame rate, or 'auto' to follow the display's refresh rate. */
+export type FpsSetting = 30 | 60 | 'auto'
+
+/** Shown when the display being recorded is in HDR mode. */
+export const HDR_NOTE = '这块屏幕开启了 HDR，录制画面可能偏灰或过曝。追求准确色彩时，可在 Windows 设置 > 显示 中暂时关闭 HDR 再录制'
+
+/** Highest frame rate 'auto' will record at, whatever the display refresh rate. */
+export const MAX_AUTO_FPS = 120
+
+/** Frame rate actually recorded for a setting on a display refreshing at `refreshRate` Hz. */
+export function resolveFps(setting: FpsSetting, refreshRate: number | undefined): number {
+  if (setting !== 'auto') return setting
+  const hz = Math.round(refreshRate ?? 0)
+  if (!Number.isFinite(hz) || hz <= 0) return 60
+  return Math.max(30, Math.min(MAX_AUTO_FPS, hz))
+}
 
 export interface RegionRect {
   x: number
@@ -19,6 +37,10 @@ export interface DisplayInfo {
   bounds: { x: number; y: number; width: number; height: number }
   scaleFactor: number
   primary: boolean
+  /** Refresh rate in Hz (0 when unknown). */
+  refreshRate: number
+  /** The display is in HDR mode; desktop capture then looks washed out or clipped. */
+  hdr: boolean
 }
 
 export interface DeviceInfo {
@@ -64,7 +86,11 @@ export interface DraftConfig {
   pipSize: number
   pipShape: PipShape
   cursorEffects: boolean
-  fps: 30 | 60
+  fps: FpsSetting
+  /** Record with full 4:4:4 chroma so small coloured text stays crisp. */
+  chroma444: boolean
+  /** Let the app pick frame rate, chroma and camera size from the detected hardware. */
+  autoQuality: boolean
   lockAspect: boolean
 }
 
@@ -91,6 +117,10 @@ export interface RecordingResult {
   hasSystemAudio: boolean
   hasMicAudio: boolean
   createdAt: string
+  /** Codec of the master, e.g. 'h264' or 'hevc'. */
+  videoCodec: string
+  /** The master keeps full 4:4:4 chroma. */
+  chroma444: boolean
 }
 
 export interface ExportJob {
@@ -119,6 +149,9 @@ export interface AppState {
   error: string | null
   warning: string | null
   platform: string
+  /** Detected hardware, or null until the first detection finishes. */
+  machine: MachineProfile | null
+  machineDetecting: boolean
 }
 
 export interface CursorEvent {
@@ -160,6 +193,8 @@ export function defaultDraft(): DraftConfig {
     pipShape: 'circle',
     cursorEffects: true,
     fps: 60,
+    chroma444: false,
+    autoQuality: true,
     lockAspect: true,
   }
 }

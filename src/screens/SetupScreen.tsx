@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { AppState, CaptureMode, DisplayInfo, DraftConfig, PipPosition, PipShape, WindowInfo } from '../../shared/types'
+import type { AppState, CaptureMode, DisplayInfo, DraftConfig, FpsSetting, PipPosition, PipShape, WindowInfo } from '../../shared/types'
+import { HDR_NOTE, resolveFps } from '../../shared/types'
+import { autoQuality } from '../../shared/quality'
 import { Banner, Keys, Segmented, Slider, Toggle } from '../components/chrome'
-import { IconAudio, IconCamera, IconMic, IconMonitor, IconMouse, IconRegion, IconSpeaker, IconWindow } from '../components/icons'
+import { IconAudio, IconCamera, IconMic, IconMonitor, IconMouse, IconRegion, IconSpeaker, IconText, IconWindow } from '../components/icons'
 import { captureLabel } from '../lib/format'
 
 const corners: Array<{ id: PipPosition; label: string }> = [
@@ -21,6 +23,18 @@ export function SetupScreen({ state }: { state: AppState }) {
   const [picker, setPicker] = useState(false)
   const busy = state.recording.status === 'recording' || state.recording.status === 'countdown' || state.recording.status === 'finalizing'
   const mode: CaptureMode = draft.mode
+  const display = activeDisplay(draft, state.displays)
+  const hz = display?.refreshRate ?? 0
+  // The same function the main process records with, so what is shown is what gets recorded.
+  const auto = autoQuality(state.machine, {
+    width: draft.cameraOnly ? 0 : size.width || (display ? display.bounds.width * display.scaleFactor : 0),
+    height: draft.cameraOnly ? 0 : size.height || (display ? display.bounds.height * display.scaleFactor : 0),
+    refreshRate: hz,
+  })
+  const fps = draft.autoQuality ? auto.fps : resolveFps(draft.fps, hz)
+  const chroma444 = draft.autoQuality ? auto.chroma444 : draft.chroma444
+  const detecting = state.machineDetecting && !state.machine
+  const showHdr = Boolean(display?.hdr) && !draft.cameraOnly
 
   const chooseMode = (next: CaptureMode) => {
     if (next === 'region' && draft.mode === 'region' && !draft.cameraOnly) {
@@ -58,7 +72,7 @@ export function SetupScreen({ state }: { state: AppState }) {
             <div className="stage-caption">
               <span className={busy ? 'live-dot on' : 'live-dot'} />
               {draft.cameraOnly ? '仅摄像头' : mode === 'screen' ? '全屏录制' : mode === 'region' ? '区域录制' : '窗口录制'}
-              <em>{size.text}</em>
+              <em>{size.text} · {fps} fps</em>
             </div>
             {!draft.cameraOnly && mode === 'region' && (
               <button type="button" className="chip-btn" onClick={() => void window.lightrec.openRegion()}>
@@ -89,22 +103,55 @@ export function SetupScreen({ state }: { state: AppState }) {
             onPickRegion={() => void window.lightrec.openRegion()}
           />
 
+          {showHdr && <p className="stage-note">{HDR_NOTE}</p>}
+
           <div className="stage-foot">
             <div className="foot-item">
-              <span className="foot-label">帧率</span>
-              <Segmented<30 | 60>
+              <span className="foot-label">画质</span>
+              <Segmented<'auto' | 'custom'>
                 size="sm"
-                label="帧率"
-                value={draft.fps}
-                onChange={(fps) => patch({ fps })}
-                options={[{ id: 30, label: '30 fps' }, { id: 60, label: '60 fps' }]}
+                label="画质"
+                value={draft.autoQuality ? 'auto' : 'custom'}
+                onChange={(next) => patch({ autoQuality: next === 'auto' })}
+                options={[{ id: 'auto', label: '自动' }, { id: 'custom', label: '自定义' }]}
               />
             </div>
-            <div className="foot-item">
+            {draft.autoQuality ? (
+              <div className="auto-summary" title={auto.reasons.join('；')}>
+                {detecting ? (
+                  <span className="detecting">正在检测本机配置…</span>
+                ) : (
+                  <>
+                    <strong>{fps} fps · {chroma444 ? '4:4:4' : '4:2:0'}</strong>
+                    <span>{auto.reasons[0]}</span>
+                  </>
+                )}
+              </div>
+            ) : (
+              <>
+                <Segmented<FpsSetting>
+                  size="sm"
+                  label="帧率"
+                  value={draft.fps}
+                  onChange={(next) => patch({ fps: next })}
+                  options={[
+                    { id: 30, label: '30' },
+                    { id: 60, label: '60' },
+                    { id: 'auto', label: hz ? `跟随 ${hz}Hz` : '跟随屏幕' },
+                  ]}
+                />
+                <label className="foot-item" title="保留完整色度（4:4:4），彩色小字和细线更锐利，适合录代码和文档。需要 NVIDIA 显卡或较强的 CPU，文件更大，应用内预览可能无法播放；设备不支持时自动改用 4:2:0。">
+                  <IconText className="foot-icon" />
+                  <span>4:4:4</span>
+                  <Toggle label="文字锐利 4:4:4" on={draft.chroma444} onChange={(on) => patch({ chroma444: on })} />
+                </label>
+              </>
+            )}
+            <label className="foot-item push" title="录制时显示鼠标光圈和点击波纹">
               <IconMouse className="foot-icon" />
-              <span>鼠标高亮与点击效果</span>
+              <span>鼠标特效</span>
               <Toggle label="鼠标高亮与点击效果" on={draft.cursorEffects} onChange={(on) => patch({ cursorEffects: on })} />
-            </div>
+            </label>
           </div>
         </section>
 

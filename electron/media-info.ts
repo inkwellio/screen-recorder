@@ -1,4 +1,5 @@
 import fs from 'fs'
+import type { CaptureCaps } from './attempts'
 import { runCommand } from './proc'
 
 export interface MediaInfo {
@@ -12,10 +13,14 @@ export interface MediaInfo {
   colorSpace: string | null
   colorTransfer: string | null
   colorPrimaries: string | null
+  videoCodec: string | null
+  pixFmt: string | null
 }
 
 interface ProbeStream {
   codec_type?: string
+  codec_name?: string
+  pix_fmt?: string
   width?: number
   height?: number
   avg_frame_rate?: string
@@ -53,17 +58,12 @@ export async function probeMedia(ffprobe: string, file: string): Promise<MediaIn
     colorSpace: video?.color_space ?? null,
     colorTransfer: video?.color_transfer ?? null,
     colorPrimaries: video?.color_primaries ?? null,
+    videoCodec: video?.codec_name ?? null,
+    pixFmt: video?.pix_fmt ?? null,
   }
 }
 
-export async function probeCaps(ffmpeg: string): Promise<{
-  nvenc: boolean
-  qsv: boolean
-  amf: boolean
-  ddagrab: boolean
-  gdigrab: boolean
-  x11grab: boolean
-}> {
+export async function probeCaps(ffmpeg: string): Promise<CaptureCaps> {
   const [encoders, filters, devices] = await Promise.all([
     runCommand(ffmpeg, ['-hide_banner', '-encoders'], 15000),
     runCommand(ffmpeg, ['-hide_banner', '-filters'], 15000),
@@ -79,5 +79,8 @@ export async function probeCaps(ffmpeg: string): Promise<{
     ddagrab: /\bddagrab\b/.test(fil),
     gdigrab: /\bgdigrab\b/.test(dev),
     x11grab: /\bx11grab\b/.test(dev),
+    hevc_nvenc: /\bhevc_nvenc\b/.test(enc),
+    hevc_qsv: /\bhevc_qsv\b/.test(enc),
+    hevc_amf: /\bhevc_amf\b/.test(enc),
   }
 }

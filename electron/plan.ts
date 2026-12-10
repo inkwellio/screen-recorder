@@ -1,6 +1,17 @@
 import type { PipPosition, PipShape } from '../shared/types'
 
-export type EncoderKind = 'libx264' | 'nvenc' | 'qsv' | 'amf'
+/** H.264 hardware encoders top out at 4096 px per side; the hevc_* kinds cover wider screens. */
+export type EncoderKind = 'libx264' | 'nvenc' | 'qsv' | 'amf' | 'hevc_nvenc' | 'hevc_qsv' | 'hevc_amf'
+
+/** One capture mode a DirectShow camera advertises (from `-list_options true`). */
+export interface CameraMode {
+  width: number
+  height: number
+  /** Highest frame rate of this mode, exactly as the driver reports it (e.g. "30" or "29.97"). */
+  fps: string
+  vcodec?: string
+  pixelFormat?: string
+}
 
 export interface VideoSource {
   type: 'ddagrab' | 'gdigrab' | 'gdigrab-window' | 'x11grab' | 'dshow' | 'v4l2' | 'lavfi'
@@ -15,12 +26,15 @@ export interface VideoSource {
   display?: string
   device?: string
   spec?: string
+  /** Camera capture mode for dshow sources; null lets the driver pick its default. */
+  mode?: CameraMode | null
 }
 
 export interface PipSource {
   type: 'dshow' | 'v4l2' | 'lavfi'
   device?: string
   spec?: string
+  mode?: CameraMode | null
   shape: PipShape
   position: PipPosition
   sizePx: number
@@ -55,6 +69,23 @@ export interface RecordRequest {
   encoder: EncoderKind
   output: string
   fragment: boolean
+  /** Keep full chroma (yuv444p) so small coloured text stays sharp. */
+  chroma444?: boolean
+}
+
+/** Frame rate requested from a camera: its own maximum, or less if the recording wants less. */
+export function cameraRate(mode: CameraMode, want: number): string {
+  return Number(mode.fps) <= want + 0.5 ? mode.fps : String(want)
+}
+
+function dshowCameraOptions(fps: number, mode: CameraMode | null | undefined, queue: string): string[] {
+  // A larger real-time buffer stops dshow from dropping frames at 1080p and above.
+  const opts = ['-thread_queue_size', queue, '-rtbufsize', '256M', '-f', 'dshow']
+  if (!mode) return [...opts, '-framerate', String(fps)]
+  opts.push('-video_size', `${mode.width}x${mode.height}`, '-framerate', cameraRate(mode, fps))
+  if (mode.vcodec) opts.push('-vcodec', mode.vcodec)
+  else if (mode.pixelFormat) opts.push('-pixel_format', mode.pixelFormat)
+  return opts
 }
 
 export function even(n: number): number {
@@ -102,30 +133,40 @@ function audioChain(inputLabel: string, volume: number, outLabel: string, pan?: 
   return `${head}volume=${volumeUnit(volume)},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,aresample=async=1[${outLabel}]`
 }
 
-function encoderArgs(kind: EncoderKind, fps: number): string[] {
+export function isHevc(kind: EncoderKind): boolean {
+  return kind.startsWith('hevc_')
+}
+
+function encoderArgs(kind: EncoderKind, fps: number, chroma444: boolean): string[] {
+  const pix = chroma444 ? 'yuv444p' : 'yuv420p'
   const color = ['-color_range', 'pc', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
   const gop = ['-g', String(fps), '-keyint_min', String(fps), '-fps_mode', 'cfr']
-  if (kind === 'nvenc') {
-    return [
-      '-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-rc', 'vbr', '-cq', '16', '-b:v', '0',
-      '-profile:v', 'high', '-pix_fmt', 'yuv420p', ...color, ...gop,
-    ]
+  // hvc1 is the HEVC sample entry players (QuickTime, browsers) expect in MP4.
+  const hvc1 = ['-tag:v', 'hvc1']
+  const nvencCommon = ['-preset', 'p1', '-tune', 'ull', '-rc', 'vbr', '-cq', '16', '-b:v', '0']
+  switch (kind) {
+    case 'nvenc':
+      return ['-c:v', 'h264_nvenc', ...nvencCommon, '-profile:v', chroma444 ? 'high444p' : 'high', '-pix_fmt', pix, ...color, ...gop]
+    case 'hevc_nvenc':
+      return ['-c:v', 'hevc_nvenc', ...nvencCommon, '-profile:v', chroma444 ? 'rext' : 'main', '-pix_fmt', pix, ...hvc1, ...color, ...gop]
+    case 'qsv':
+      return ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-global_quality', '16', '-pix_fmt', 'yuv420p', ...color, ...gop]
+    case 'hevc_qsv':
+      return ['-c:v', 'hevc_qsv', '-preset', 'veryfast', '-global_quality', '16', '-pix_fmt', 'yuv420p', ...hvc1, ...color, ...gop]
+    case 'amf':
+    case 'hevc_amf':
+      return [
+        '-c:v', kind === 'amf' ? 'h264_amf' : 'hevc_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '16', '-qp_p', '16',
+        '-pix_fmt', 'yuv420p', ...(kind === 'hevc_amf' ? hvc1 : []), ...color, ...gop,
+      ]
+    default:
+      return [
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', '14', '-bf', '0',
+        '-profile:v', chroma444 ? 'high444' : 'high', '-pix_fmt', pix, ...color,
+        '-x264-params', 'colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=on',
+        ...gop,
+      ]
   }
-  if (kind === 'qsv') {
-    return ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-global_quality', '16', '-pix_fmt', 'yuv420p', ...color, ...gop]
-  }
-  if (kind === 'amf') {
-    return [
-      '-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '16', '-qp_p', '16',
-      '-pix_fmt', 'yuv420p', ...color, ...gop,
-    ]
-  }
-  return [
-    '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', '14', '-bf', '0',
-    '-profile:v', 'high', '-pix_fmt', 'yuv420p', ...color,
-    '-x264-params', 'colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=on',
-    ...gop,
-  ]
 }
 
 function x11Url(display: string, x: number, y: number): string {
@@ -137,6 +178,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
   const args: string[] = ['-hide_banner', '-y', '-loglevel', 'info']
   const chains: string[] = []
   let index = 0
+  const pix = req.chroma444 ? 'yuv444p' : 'yuv420p'
 
   const addInput = (opts: string[], url: string): number => {
     args.push(...opts, '-i', url)
@@ -161,7 +203,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
         'hwdownload',
         'format=bgra',
         'scale=in_range=full:out_range=full:flags=fast_bilinear',
-        'format=yuv420p[base]',
+        `format=${pix}[base]`,
       ].join(','),
     )
   } else if (video.type === 'gdigrab') {
@@ -180,7 +222,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
       'desktop',
     )
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=yuv420p[base]`,
+      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   } else if (video.type === 'gdigrab-window') {
     const i = addInput(
@@ -193,7 +235,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
       `title=${video.title ?? ''}`,
     )
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=yuv420p[base]`,
+      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   } else if (video.type === 'x11grab') {
     const w = even(video.width ?? 1920)
@@ -209,13 +251,13 @@ export function buildRecordArgs(req: RecordRequest): string[] {
       x11Url(video.display || ':0', video.offsetX ?? 0, video.offsetY ?? 0),
     )
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=yuv420p[base]`,
+      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   } else if (video.type === 'dshow' || video.type === 'v4l2') {
     const i =
       video.type === 'dshow'
         ? addInput(
-            ['-thread_queue_size', '1024', '-f', 'dshow', '-framerate', String(req.fps)],
+            dshowCameraOptions(req.fps, video.mode, '1024'),
             `video=${video.device ?? ''}`,
           )
         : addInput(
@@ -223,27 +265,27 @@ export function buildRecordArgs(req: RecordRequest): string[] {
             video.device ?? '/dev/video0',
           )
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=yuv420p[base]`,
+      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   } else {
     const i = addInput(['-thread_queue_size', '512', '-f', 'lavfi'], video.spec || `testsrc2=size=1280x720:rate=${req.fps}`)
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=yuv420p[base]`,
+      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   }
 
   let pipIndex: number | null = null
   if (req.pip) {
     const pip = req.pip
-    if (pip.type === 'dshow') pipIndex = addInput(['-thread_queue_size', '512', '-f', 'dshow', '-framerate', String(Math.min(req.fps, 30))], `video=${pip.device ?? ''}`)
+    if (pip.type === 'dshow') pipIndex = addInput(dshowCameraOptions(Math.min(req.fps, 30), pip.mode, '512'), `video=${pip.device ?? ''}`)
     else if (pip.type === 'v4l2') pipIndex = addInput(['-thread_queue_size', '512', '-f', 'v4l2', '-framerate', String(Math.min(req.fps, 30))], pip.device ?? '/dev/video0')
     else pipIndex = addInput(['-f', 'lavfi'], pip.spec || 'color=c=black:s=320x240:r=30')
     chains.push(`[${pipIndex}:v]${pip.shape === 'circle' ? circleFilter(pip.sizePx) : squareFilter(pip.sizePx)}[pip]`)
     chains.push(
-      `[base][pip]overlay=${overlayExpr(pip.position, pip.marginPx)}:format=auto,format=yuv420p,fps=${req.fps}[vout]`,
+      `[base][pip]overlay=${overlayExpr(pip.position, pip.marginPx)}:format=auto,format=${pix},fps=${req.fps}[vout]`,
     )
   } else {
-    chains.push(`[base]fps=${req.fps},format=yuv420p[vout]`)
+    chains.push(`[base]fps=${req.fps},format=${pix}[vout]`)
   }
 
   const audioMaps: { label: string; title: string }[] = []
@@ -301,7 +343,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
   args.push('-filter_complex', chains.join(';'))
   args.push('-map', '[vout]')
   for (const track of audioMaps) args.push('-map', track.label)
-  args.push(...encoderArgs(req.encoder, req.fps))
+  args.push(...encoderArgs(req.encoder, req.fps, Boolean(req.chroma444)))
   if (audioMaps.length) {
     args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000')
     audioMaps.forEach((track, i) => {
@@ -318,16 +360,25 @@ export function buildRecordArgs(req: RecordRequest): string[] {
   return args
 }
 
+/** YouTube plays back at most 60 fps, so higher-rate masters are resampled for that preset. */
+export const YOUTUBE_MAX_FPS = 60
+
 export function buildExportArgs(options: {
   input: string
   output: string
   preset: 'high' | 'source'
   hasAudio: boolean
+  /** Frame rate of the master; the YouTube preset caps it at 60. */
+  fps?: number
+  /** The master is 4:4:4; the near-lossless preset keeps it, the YouTube preset converts to 4:2:0. */
+  chroma444?: boolean
 }): string[] {
   const high = options.preset === 'high'
-  const vf = high
-    ? 'scale=in_range=full:out_range=tv:flags=lanczos,format=yuv420p'
-    : 'scale=in_range=full:out_range=full:flags=lanczos,format=yuv420p'
+  const keep444 = !high && Boolean(options.chroma444)
+  const pix = keep444 ? 'yuv444p' : 'yuv420p'
+  const filters = [`scale=in_range=full:out_range=${high ? 'tv' : 'full'}:flags=lanczos`, `format=${pix}`]
+  if (high && (options.fps ?? 0) > YOUTUBE_MAX_FPS) filters.push(`fps=${YOUTUBE_MAX_FPS}`)
+  const vf = filters.join(',')
   const args = [
     '-hide_banner', '-y', '-loglevel', 'info', '-progress', 'pipe:1', '-nostats',
     '-i', options.input,
@@ -336,7 +387,7 @@ export function buildExportArgs(options: {
   if (options.hasAudio) args.push('-map', '0:a')
   args.push(
     '-vf', vf,
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', high ? '18' : '6', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', high ? '18' : '6', '-profile:v', keep444 ? 'high444' : 'high', '-pix_fmt', pix,
     '-color_range', high ? 'tv' : 'pc',
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
     '-x264-params', high

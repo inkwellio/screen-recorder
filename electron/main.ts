@@ -6,12 +6,12 @@ import { backendLabel, buildAttempts, preferBackend } from './attempts'
 import { startAudioPump, type PumpHandle } from './audio-feed'
 import { resolveAudioHelper, resolveFfmpeg, resolveFfprobe } from './binaries'
 import { startCursorTracker } from './cursor-track'
-import { isLoopbackName, listDevices, type DeviceCatalog } from './devices'
+import { isLoopbackName, listDevices, pickCameraMode, probeCameraModes, type DeviceCatalog } from './devices'
 import { compactError, LiveEncode, remuxPreview } from './engine'
 import { startExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { even } from './plan'
+import { even, type CameraMode } from './plan'
 import { dropSegments, purgeStaleSessions, removeDir, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted } from './store'
 import {
@@ -34,6 +34,9 @@ import type {
   RegionRect,
   Settings,
 } from '../shared/types'
+import { HDR_NOTE, resolveFps } from '../shared/types'
+import { autoQuality, type MachineProfile } from '../shared/quality'
+import { detectMachine, gpuNameFrom, machineFingerprint } from './machine'
 
 registerMediaScheme()
 
@@ -50,6 +53,9 @@ let helperPath: string | null = null
 let caps: AttemptInput['caps'] = {
   nvenc: false, qsv: false, amf: false, ddagrab: false, gdigrab: false, x11grab: false,
 }
+/** What the ffmpeg build contains; `caps` narrows this to what actually works once detection ran. */
+let compiledCaps: AttemptInput['caps'] = caps
+let machineTask: Promise<MachineProfile | null> | null = null
 let catalog: DeviceCatalog = { system: [], mic: [], camera: [], dshowAudio: [] }
 let state: AppState
 let storeFile = ''
@@ -87,6 +93,8 @@ let session: {
    * otherwise the stream-copy concat in remuxPreview mixes incompatible streams.
    */
   backend: string | null
+  /** Frame rate, chroma and camera cap chosen for the first segment and reused for the rest. */
+  quality: { fps: number; chroma444: boolean; cameraMaxPixels: number } | null
 } | null = null
 
 function log(line: string): void {
@@ -106,7 +114,7 @@ function broadcast(): void {
 const saver = debouncedSaver(() => {
   if (!storeFile) return
   try {
-    savePersisted(storeFile, { settings: state.settings, draft: state.draft, lastBackend })
+    savePersisted(storeFile, { settings: state.settings, draft: state.draft, lastBackend, machine: state.machine })
   } catch (error) {
     log(`无法保存设置 ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -123,6 +131,82 @@ function releaseResult(): void {
   resultExported = false
 }
 
+/** Chromium reports an HDR desktop as a PQ / scRGB / *_HDR colour space. */
+function isHdrDisplay(display: Electron.Display): boolean {
+  const space = String((display as { colorSpace?: string }).colorSpace ?? '')
+  return /hdr|\bpq\b|smpte_?st_?2084|scrgb/i.test(space)
+}
+
+/** Restricts the encoders tried to the ones detection saw working, so recording starts without failed attempts. */
+function applyMachineCaps(profile: MachineProfile): void {
+  caps = {
+    ...compiledCaps,
+    nvenc: profile.h264.includes('nvenc'),
+    qsv: profile.h264.includes('qsv'),
+    amf: profile.h264.includes('amf'),
+    hevc_nvenc: profile.hevc.includes('nvenc'),
+    hevc_qsv: profile.hevc.includes('qsv'),
+    hevc_amf: profile.hevc.includes('amf'),
+  }
+}
+
+async function currentGpuName(): Promise<string> {
+  try {
+    return gpuNameFrom(await app.getGPUInfo('complete'))
+  } catch {
+    return ''
+  }
+}
+
+/** Detects the hardware once (or reuses the cached profile) and shares the result. */
+function ensureMachine(force = false): Promise<MachineProfile | null> {
+  if (machineTask && !force) return machineTask
+  machineTask = (async () => {
+    const gpuName = await currentGpuName()
+    const cached = state.machine
+    if (!force && cached && cached.fingerprint === machineFingerprint(gpuName, ffmpegBin)) {
+      applyMachineCaps(cached)
+      return cached
+    }
+    state.machineDetecting = true
+    broadcast()
+    try {
+      const profile = await detectMachine({
+        ffmpeg: ffmpegBin,
+        gpuName,
+        compiled: { nvenc: compiledCaps.nvenc, qsv: compiledCaps.qsv, amf: compiledCaps.amf },
+        log,
+      })
+      state.machine = profile
+      applyMachineCaps(profile)
+      persist()
+      return profile
+    } catch (error) {
+      log(`配置检测失败 ${error instanceof Error ? error.message : String(error)}`)
+      return state.machine
+    } finally {
+      state.machineDetecting = false
+      broadcast()
+    }
+  })()
+  return machineTask
+}
+
+/** Frame rate, chroma and camera cap for a new recording, automatic or as the user set them. */
+async function chooseQuality(width: number, height: number, refreshRate: number, cameraOnly: boolean): Promise<{ fps: number; chroma444: boolean; cameraMaxPixels: number }> {
+  if (!state.draft.autoQuality) {
+    return { fps: resolveFps(state.draft.fps, refreshRate), chroma444: state.draft.chroma444, cameraMaxPixels: 1920 * 1080 }
+  }
+  // Detection normally finished long before; never hold a recording for more than a few seconds.
+  const profile = await Promise.race([
+    ensureMachine(),
+    new Promise<MachineProfile | null>((resolve) => setTimeout(() => resolve(state.machine), 8000)),
+  ])
+  const quality = autoQuality(profile, { width: cameraOnly ? 0 : width, height: cameraOnly ? 0 : height, refreshRate })
+  log(`auto quality ${JSON.stringify(quality)}`)
+  return quality
+}
+
 function displaysNow(): DisplayInfo[] {
   return screen.getAllDisplays().map((display, index) => ({
     id: display.id,
@@ -130,7 +214,30 @@ function displaysNow(): DisplayInfo[] {
     bounds: display.bounds,
     scaleFactor: display.scaleFactor,
     primary: display.id === screen.getPrimaryDisplay().id,
+    refreshRate: Math.round(display.displayFrequency || 0),
+    hdr: isHdrDisplay(display),
   }))
+}
+
+/** Camera capture modes per device name, probed once and reused for every segment. */
+const cameraModeCache = new Map<string, Promise<CameraMode[]>>()
+
+function cameraModes(name: string): Promise<CameraMode[]> {
+  if (process.platform !== 'win32' || !name) return Promise.resolve([])
+  let pending = cameraModeCache.get(name)
+  if (!pending) {
+    pending = probeCameraModes(ffmpegBin, name)
+      .then((modes) => {
+        log(`camera "${name}" modes: ${modes.map((mode) => `${mode.width}x${mode.height}@${mode.fps}/${mode.vcodec ?? mode.pixelFormat}`).join(' ') || 'none'}`)
+        return modes
+      })
+      .catch((error) => {
+        log(`无法读取摄像头模式 ${error instanceof Error ? error.message : String(error)}`)
+        return []
+      })
+    cameraModeCache.set(name, pending)
+  }
+  return pending
 }
 
 function defaultRegion(display: DisplayInfo): RegionRect {
@@ -176,6 +283,15 @@ async function refreshDevices(): Promise<void> {
   ensureDevices()
   ensureRegion()
   persist()
+  // Devices may have been swapped; probe the selected camera now so recording starts without waiting.
+  cameraModeCache.clear()
+  void cameraModes(state.settings.cameraDeviceId)
+}
+
+/** Merges new warnings into the banner without repeating ones already shown. */
+function addWarnings(notes: string[]): void {
+  const all = new Set([...(state.warning ? state.warning.split('；') : []), ...notes])
+  state.warning = all.size ? [...all].join('；') : null
 }
 
 function toPhysical(rect: { x: number; y: number; width: number; height: number }): { x: number; y: number; width: number; height: number } {
@@ -356,10 +472,32 @@ async function startSegment(): Promise<void> {
   const cameraOnly = state.draft.cameraOnly
   if (cameraOnly && !state.settings.cameraDeviceId) throw new Error('没有可用的摄像头')
   const output = path.join(session!.dir, `seg-${String(session!.segments.length).padStart(3, '0')}.mp4`)
+  const display = geo?.display ?? activeDisplay()
+  if (!session!.quality) session!.quality = await chooseQuality(width, height, display?.refreshRate ?? 0, cameraOnly)
+  const { fps, chroma444, cameraMaxPixels } = session!.quality
+  let pip: AttemptInput['pip'] = cameraOnly
+    ? {
+        type: process.platform === 'win32' ? 'dshow' : 'v4l2',
+        device: state.settings.cameraDeviceId,
+        shape: state.draft.pipShape,
+        position: state.draft.pipPosition,
+        sizePx: 320,
+        marginPx: 24,
+      }
+    : (state.recording.cameraEnabled ? pipFor(width, height) : null)
+  if (pip?.type === 'dshow') {
+    // Camera-only records the camera at its full size; a picture-in-picture is scaled down, so 1080p is plenty.
+    const mode = pickCameraMode(
+      await cameraModes(pip.device ?? ''),
+      cameraOnly ? { wantFps: fps } : { wantFps: Math.min(fps, 30), maxPixels: cameraMaxPixels },
+    )
+    pip = { ...pip, mode }
+  }
   const input: AttemptInput = {
     platform: process.platform,
     mode: cameraOnly ? 'camera' : state.draft.mode,
-    fps: state.draft.fps,
+    fps,
+    chroma444,
     absoluteX: geo?.absoluteX ?? 0,
     absoluteY: geo?.absoluteY ?? 0,
     relativeX: geo?.relativeX ?? 0,
@@ -370,16 +508,7 @@ async function startSegment(): Promise<void> {
     windowTitle: state.draft.windowTitle ?? '',
     display: process.env.DISPLAY || ':0',
     drawMouse: true,
-    pip: cameraOnly
-      ? {
-          type: process.platform === 'win32' ? 'dshow' : 'v4l2',
-          device: state.settings.cameraDeviceId,
-          shape: state.draft.pipShape,
-          position: state.draft.pipPosition,
-          sizePx: 320,
-          marginPx: 24,
-        }
-      : (state.recording.cameraEnabled ? pipFor(width, height) : null),
+    pip,
     audio,
     output,
     caps,
@@ -402,9 +531,14 @@ async function startSegment(): Promise<void> {
         persist()
       }
       state.recording.backend = backendLabel(attempt.backend)
+      const req = attempt.request
+      log(`recording ${attempt.backend}${req.pip?.mode ? ` camera=${req.pip.mode.width}x${req.pip.mode.height}` : ''}${req.video.mode ? ` camera=${req.video.mode.width}x${req.video.mode.height}` : ''}`)
+      const notes = [...attempt.notes]
       if (process.platform === 'win32' && attempt.backend.startsWith('gdigrab')) {
-        state.warning = '正在使用 GDI 采集。录制条可能被拍进画面；ddagrab（Desktop Duplication）才会排除已设置内容保护的窗口。'
+        notes.push('正在使用 GDI 采集。录制条可能被拍进画面；ddagrab（Desktop Duplication）才会排除已设置内容保护的窗口。')
       }
+      if (display?.hdr && !cameraOnly) notes.push(HDR_NOTE)
+      addWarnings(notes)
       segmentStartedAt = Date.now()
       sessionLocked = true
       return
@@ -625,6 +759,7 @@ async function finishCountdown(): Promise<void> {
     hasMic: state.draft.micEnabled,
     micVolume: state.draft.micVolume,
     backend: null,
+    quality: null,
   }
   sessionLocked = false
   elapsedBase = 0
@@ -739,7 +874,9 @@ async function stopRecording(): Promise<void> {
       directory: state.settings.saveDir,
       width: info.width,
       height: info.height,
-      fps: info.fps || state.draft.fps,
+      fps: info.fps || resolveFps(state.draft.fps, activeDisplay()?.refreshRate),
+      videoCodec: info.videoCodec ?? 'h264',
+      chroma444: /444/.test(info.pixFmt ?? ''),
       durationSec: info.durationSec,
       sizeBytes: info.sizeBytes,
       hasSystemAudio: current.hasSystem && info.audioStreams > 0,
@@ -930,6 +1067,8 @@ function registerIpc(): void {
       output,
       preset,
       hasAudio: result.hasSystemAudio || result.hasMicAudio,
+      fps: result.fps,
+      chroma444: result.chroma444,
       durationSec: result.durationSec,
       onProgress: (progress) => {
         state.exportJob.progress = progress
@@ -970,6 +1109,9 @@ function registerIpc(): void {
     state.error = null
     broadcast()
   })
+  ipcMain.handle('machine:detect', async () => {
+    await ensureMachine(true)
+  })
   ipcMain.handle('nav:settings', async () => {
     state.view = 'settings'
     state.error = null
@@ -1006,6 +1148,8 @@ async function boot(): Promise<void> {
     error: null,
     warning: null,
     platform: process.platform,
+    machine: persisted.machine ?? null,
+    machineDetecting: false,
   }
   try {
     ensureDir(state.settings.saveDir)
@@ -1017,6 +1161,7 @@ async function boot(): Promise<void> {
   const purged = purgeStaleSessions(sessionsRoot(state.settings.saveDir), { log })
   if (purged.length) log(`清理了 ${purged.length} 个过期的临时录制目录`)
   caps = await probeCaps(ffmpegBin)
+  compiledCaps = { ...caps }
   log(`ffmpeg=${ffmpegBin} caps=${JSON.stringify(caps)} helper=${helperPath ?? 'none'}`)
   await refreshDevices()
   const { session: electronSession } = await import('electron')
@@ -1029,6 +1174,8 @@ async function boot(): Promise<void> {
   registerIpc()
   createMainWindow()
   registerHotkeys()
+  // Runs in the background; recording in auto mode waits for it only if it is still going.
+  void ensureMachine()
   app.on('second-instance', () => {
     if (!mainWindow) return
     if (mainWindow.isMinimized()) mainWindow.restore()

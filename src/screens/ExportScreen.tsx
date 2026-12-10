@@ -16,6 +16,7 @@ export function ExportScreen({ state }: { state: AppState }) {
   const [time, setTime] = useState(0)
   const [preset, setPreset] = useState<ExportPreset>(state.exportJob.preset ?? 'high')
   const [progress, setProgress] = useState(state.exportJob.progress)
+  const [unplayable, setUnplayable] = useState(false)
 
   useEffect(() => window.lightrec.onExportProgress(setProgress), [])
   useEffect(() => setProgress(state.exportJob.progress), [state.exportJob.progress])
@@ -53,6 +54,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
             onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+            onError={() => setUnplayable(true)}
           />
           {!playing && (
             <button type="button" className="stage-play" aria-label="播放">
@@ -60,6 +62,11 @@ export function ExportScreen({ state }: { state: AppState }) {
             </button>
           )}
           <span className="stage-name">{result.filename}</span>
+          {unplayable && (
+            <span className="stage-msg">
+              {result.chroma444 ? '4:4:4' : result.videoCodec.toUpperCase()} 母版无法在应用内预览，不影响录像本身，导出后可用播放器查看
+            </span>
+          )}
         </div>
         <div className="transport">
           <button type="button" className="play-mini" onClick={toggle} aria-label={playing ? '暂停' : '播放'}>
@@ -83,7 +90,7 @@ export function ExportScreen({ state }: { state: AppState }) {
         </div>
         <div className="facts">
           <div><span>分辨率</span><strong>{resolutionDetail(result.width, result.height)}</strong></div>
-          <div><span>帧率</span><strong>{result.fps} fps</strong></div>
+          <div><span>母版</span><strong>{result.videoCodec === 'hevc' ? 'HEVC' : 'H.264'} · {result.fps} fps{result.chroma444 ? ' · 4:4:4' : ''}</strong></div>
           <div><span>时长</span><strong>{formatPlayer(result.durationSec)}</strong></div>
           <div><span>母版大小</span><strong>{formatBytes(result.sizeBytes)}</strong></div>
           <div><span>音轨</span><strong>{tracks.length ? tracks.join(' · ') : '无音频'}</strong></div>
@@ -127,8 +134,8 @@ export function ExportScreen({ state }: { state: AppState }) {
         </div>
         <dl className="out-spec">
           <div><dt>文件名</dt><dd title={outName}>{outName}</dd></div>
-          <div><dt>视频</dt><dd>H.264 · {preset === 'high' ? 'CRF 18' : 'CRF 6'} · {result.fps} fps</dd></div>
-          <div><dt>色彩</dt><dd>BT.709 · {preset === 'high' ? '有限范围 (TV)' : '全范围 (PC)'}</dd></div>
+          <div><dt>视频</dt><dd>H.264 · {preset === 'high' ? 'CRF 18' : 'CRF 6'} · {preset === 'high' ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
+          <div><dt>色彩</dt><dd>BT.709 · {preset === 'high' ? '4:2:0 · 有限范围' : `${result.chroma444 ? '4:4:4' : '4:2:0'} · 全范围`}</dd></div>
           <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${tracks.length} 条音轨` : '无音频'}</dd></div>
         </dl>
         <Banner error={state.exportJob.error} warning={null} />
