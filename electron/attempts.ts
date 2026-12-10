@@ -127,3 +127,11 @@ export function backendLabel(backend: string): string {
   if (backend.startsWith('v4l2')) return 'v4l2'
   return backend
 }
+
+/** Moves the attempt whose backend matches `preferred` to the front, keeping the rest in order. */
+export function preferBackend<T extends { backend: string }>(attempts: T[], preferred: string | null | undefined): T[] {
+  if (!preferred) return attempts
+  const hit = attempts.find((attempt) => attempt.backend === preferred)
+  if (!hit) return attempts
+  return [hit, ...attempts.filter((attempt) => attempt !== hit)]
+}

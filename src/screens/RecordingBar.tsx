@@ -6,16 +6,12 @@ import { useAppState } from '../hooks'
 export function RecordingBar() {
   const state = useAppState()
   const [elapsed, setElapsed] = useState(0)
+  // Ticks arrive while recording; state broadcasts carry the frozen value while paused.
+  useEffect(() => window.lightrec.onTick(setElapsed), [])
+  const stateElapsed = state?.recording.elapsedMs
   useEffect(() => {
-    const stop = window.lightrec.onTick(setElapsed)
-    const poll = window.setInterval(() => {
-      void window.lightrec.getState().then((next) => setElapsed(next.recording.elapsedMs))
-    }, 250)
-    return () => {
-      stop()
-      window.clearInterval(poll)
-    }
-  }, [])
+    if (stateElapsed !== undefined) setElapsed(stateElapsed)
+  }, [stateElapsed])
   const paused = Boolean(state?.recording.paused || state?.recording.status === 'paused')
   const micOn = state?.recording.micEnabled ?? false
   const camOn = state?.recording.cameraEnabled ?? false
@@ -34,10 +30,10 @@ export function RecordingBar() {
           <IconStop />
           停止
         </button>
-        <button type="button" className={micOn ? 'bar-icon on' : 'bar-icon'} aria-label="麦克风" onClick={() => void window.lightrec.toggleMic()}>
+        <button type="button" className={micOn ? 'bar-icon on' : 'bar-icon'} aria-label="麦克风" title="麦克风：录制中切换会重启采集，画面会中断约 1–2 秒" onClick={() => void window.lightrec.toggleMic()}>
           <IconMic />
         </button>
-        <button type="button" className={camOn ? 'bar-icon on' : 'bar-icon'} aria-label="摄像头" onClick={() => void window.lightrec.toggleCamera()}>
+        <button type="button" className={camOn ? 'bar-icon on' : 'bar-icon'} aria-label="摄像头" title="摄像头：录制中切换会重启采集，画面会中断约 1–2 秒" onClick={() => void window.lightrec.toggleCamera()}>
           <IconCamera />
         </button>
       </div>

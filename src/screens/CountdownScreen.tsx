@@ -19,9 +19,16 @@ export function CountdownScreen() {
   }, [])
   return (
     <div className="countdown">
-      <div>
-        <div className="count-num">{value}</div>
+      <div className="count-card">
+        <div className="count-ring">
+          <svg viewBox="0 0 120 120" aria-hidden>
+            <circle className="track" cx="60" cy="60" r="54" />
+            <circle className="sweep" cx="60" cy="60" r="54" />
+          </svg>
+          <div key={value} className="count-num">{value}</div>
+        </div>
         <div className="count-sub">即将开始录制</div>
+        <div className="count-esc"><kbd>Esc</kbd> 取消</div>
       </div>
     </div>
   )

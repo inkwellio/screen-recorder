@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
-import type { AppState, CaptureMode, PipPosition, PipShape, WindowInfo } from '../../shared/types'
-import { Banner, Slider, Toggle } from '../components/chrome'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import type { AppState, CaptureMode, DisplayInfo, DraftConfig, PipPosition, PipShape, WindowInfo } from '../../shared/types'
+import { Banner, Keys, Segmented, Slider, Toggle } from '../components/chrome'
 import { IconAudio, IconCamera, IconMic, IconMonitor, IconMouse, IconRegion, IconSpeaker, IconWindow } from '../components/icons'
 import { captureLabel } from '../lib/format'
 
-const positions: Array<{ id: PipPosition; label: string }> = [
+const corners: Array<{ id: PipPosition; label: string }> = [
   { id: 'tl', label: '左上' },
   { id: 'tr', label: '右上' },
   { id: 'bl', label: '左下' },
@@ -16,21 +16,19 @@ export function SetupScreen({ state }: { state: AppState }) {
   const patch = (next: Partial<AppState['draft']>) => void window.lightrec.updateDraft(next)
   const size = captureLabel(draft, state.displays)
   const micName = state.devices.mic.find((item) => item.id === state.settings.micDeviceId)?.name ?? '未检测到麦克风'
+  const systemName = state.devices.system.find((item) => item.id === state.settings.systemDeviceId)?.name ?? '默认输出设备'
   const cameraName = state.devices.camera.find((item) => item.id === state.settings.cameraDeviceId)?.name ?? '未检测到摄像头'
   const [picker, setPicker] = useState(false)
   const busy = state.recording.status === 'recording' || state.recording.status === 'countdown' || state.recording.status === 'finalizing'
+  const mode: CaptureMode = draft.mode
 
-  const chooseMode = (mode: CaptureMode) => {
-    if (mode === 'region' && draft.mode === 'region') {
+  const chooseMode = (next: CaptureMode) => {
+    if (next === 'region' && draft.mode === 'region' && !draft.cameraOnly) {
       void window.lightrec.openRegion()
       return
     }
-    if (mode === 'window') {
-      patch({ mode, cameraOnly: false })
-      setPicker(true)
-      return
-    }
-    patch({ mode, cameraOnly: false })
+    patch({ mode: next, cameraOnly: false })
+    if (next === 'window') setPicker(true)
   }
 
   return (
@@ -40,139 +38,163 @@ export function SetupScreen({ state }: { state: AppState }) {
           <h1>录制设置</h1>
           <p>选择捕获范围与音视频轨，即刻开始创作</p>
         </div>
-        <div className="modes" role="tablist" aria-label="捕获范围">
-          <button type="button" className={draft.mode === 'screen' && !draft.cameraOnly ? 'on' : ''} onClick={() => chooseMode('screen')}>
-            <IconMonitor /> 全屏
-          </button>
-          <button type="button" className={draft.mode === 'region' && !draft.cameraOnly ? 'on' : ''} onClick={() => chooseMode('region')}>
-            <IconRegion /> 区域
-          </button>
-          <button type="button" className={draft.mode === 'window' && !draft.cameraOnly ? 'on' : ''} onClick={() => chooseMode('window')}>
-            <IconWindow /> 窗口
-          </button>
-        </div>
+        <Segmented<CaptureMode>
+          label="捕获范围"
+          value={draft.cameraOnly ? ('none' as CaptureMode) : mode}
+          onChange={chooseMode}
+          options={[
+            { id: 'screen', label: <><IconMonitor /> 全屏</> },
+            { id: 'region', label: <><IconRegion /> 区域</> },
+            { id: 'window', label: <><IconWindow /> 窗口</> },
+          ]}
+        />
       </div>
-
-      {draft.mode === 'window' && draft.windowTitle && !draft.cameraOnly && (
-        <button type="button" className="window-chip" onClick={() => setPicker(true)}>
-          当前窗口：{draft.windowTitle}
-          <span>更换</span>
-        </button>
-      )}
-      {state.displays.length > 1 && draft.mode === 'screen' && !draft.cameraOnly && (
-        <div className="display-row">
-          {state.displays.map((display, index) => (
-            <button
-              key={display.id}
-              type="button"
-              className={draft.displayId === display.id ? 'on' : ''}
-              onClick={() => patch({ displayId: display.id })}
-            >
-              {display.label || `显示器 ${index + 1}`}
-            </button>
-          ))}
-        </div>
-      )}
 
       <Banner error={state.error} warning={state.warning} />
 
-      <div className="cards">
-        <section className="card">
-          <div className="card-h">
-            <div className="card-title">
-              <span className="icon-blob"><IconAudio /></span>
-              <span>
-                音频输入
-                <small>两条独立音轨</small>
-              </span>
+      <div className="setup-grid">
+        <section className="card stage-card">
+          <div className="stage-top">
+            <div className="stage-caption">
+              <span className={busy ? 'live-dot on' : 'live-dot'} />
+              {draft.cameraOnly ? '仅摄像头' : mode === 'screen' ? '全屏录制' : mode === 'region' ? '区域录制' : '窗口录制'}
+              <em>{size.text}</em>
             </div>
-            <span className="pill">48 kHz · AAC</span>
+            {!draft.cameraOnly && mode === 'region' && (
+              <button type="button" className="chip-btn" onClick={() => void window.lightrec.openRegion()}>
+                <IconRegion /> 重新框选
+              </button>
+            )}
+            {!draft.cameraOnly && mode === 'window' && (
+              <button type="button" className="chip-btn" onClick={() => setPicker(true)}>
+                <IconWindow /> {draft.windowTitle ? '更换窗口' : '选择窗口'}
+              </button>
+            )}
+            {!draft.cameraOnly && mode === 'screen' && state.displays.length > 1 && (
+              <Segmented<number>
+                size="sm"
+                label="显示器"
+                value={draft.displayId ?? state.displays[0].id}
+                onChange={(displayId) => patch({ displayId })}
+                options={state.displays.map((display, index) => ({ id: display.id, label: display.label || `显示器 ${index + 1}` }))}
+              />
+            )}
           </div>
-          <div className="inset">
-            <div className="inset-top">
-              <div className="track-name"><IconSpeaker /> 系统声音</div>
-              <Toggle label="系统声音" on={draft.systemAudioEnabled} onChange={(on) => patch({ systemAudioEnabled: on })} />
+
+          <CapturePreview
+            draft={draft}
+            displays={state.displays}
+            cameraName={cameraName}
+            onPickWindow={() => setPicker(true)}
+            onPickRegion={() => void window.lightrec.openRegion()}
+          />
+
+          <div className="stage-foot">
+            <div className="foot-item">
+              <span className="foot-label">帧率</span>
+              <Segmented<30 | 60>
+                size="sm"
+                label="帧率"
+                value={draft.fps}
+                onChange={(fps) => patch({ fps })}
+                options={[{ id: 30, label: '30 fps' }, { id: 60, label: '60 fps' }]}
+              />
             </div>
-            <Slider label="音量" value={draft.systemVolume} onChange={(systemVolume) => patch({ systemVolume })} />
-          </div>
-          <div className="inset">
-            <div className="inset-top">
-              <div>
-                <div className="track-name"><IconMic /> 麦克风</div>
-                <div className="device-line">{micName}</div>
-              </div>
-              <Toggle label="麦克风" on={draft.micEnabled} onChange={(on) => patch({ micEnabled: on })} />
+            <div className="foot-item">
+              <IconMouse className="foot-icon" />
+              <span>鼠标高亮与点击效果</span>
+              <Toggle label="鼠标高亮与点击效果" on={draft.cursorEffects} onChange={(on) => patch({ cursorEffects: on })} />
             </div>
-            <Slider label="音量" value={draft.micVolume} onChange={(micVolume) => patch({ micVolume })} />
           </div>
         </section>
 
-        <section className="card">
-          <div className="card-h">
-            <div className="card-title">
-              <span className="icon-blob"><IconCamera /></span>
-              <span>
-                摄像头
-                <small>{cameraName}</small>
-              </span>
+        <div className="side">
+          <section className="card">
+            <div className="card-h">
+              <div className="card-title">
+                <span className="icon-blob"><IconAudio /></span>
+                <span>
+                  音频
+                  <small>系统声音与麦克风分为两条独立音轨</small>
+                </span>
+              </div>
+              <span className="pill">48 kHz · AAC</span>
             </div>
-            <Toggle label="摄像头" on={draft.cameraEnabled} onChange={(on) => patch({ cameraEnabled: on })} />
-          </div>
-          <div className={`cam-body ${draft.cameraEnabled ? '' : 'dim'}`}>
-            <CameraPreview deviceName={cameraName} shape={draft.pipShape} enabled={draft.cameraEnabled} />
-            <div className="cam-controls">
-              <div className="field-label">画中画位置</div>
-              <div className="pos">
-                {positions.map((item) => (
-                  <button key={item.id} type="button" className={draft.pipPosition === item.id ? 'on' : ''} onClick={() => patch({ pipPosition: item.id })}>
-                    {item.label}
-                  </button>
-                ))}
+            <TrackRow
+              icon={<IconSpeaker />}
+              name="系统声音"
+              device={systemName}
+              on={draft.systemAudioEnabled}
+              volume={draft.systemVolume}
+              onToggle={(on) => patch({ systemAudioEnabled: on })}
+              onVolume={(systemVolume) => patch({ systemVolume })}
+            />
+            <TrackRow
+              icon={<IconMic />}
+              name="麦克风"
+              device={micName}
+              on={draft.micEnabled}
+              volume={draft.micVolume}
+              onToggle={(on) => patch({ micEnabled: on })}
+              onVolume={(micVolume) => patch({ micVolume })}
+            />
+          </section>
+
+          <section className="card">
+            <div className="card-h">
+              <div className="card-title">
+                <span className="icon-blob"><IconCamera /></span>
+                <span>
+                  摄像头画中画
+                  <small>{cameraName}</small>
+                </span>
               </div>
-              <Slider label="画面大小" value={draft.pipSize} onChange={(pipSize) => patch({ pipSize })} />
-              <div className="field-label">画中画预览</div>
-              <div className="pos">
-                {(['circle', 'square'] as PipShape[]).map((shape) => (
-                  <button key={shape} type="button" className={draft.pipShape === shape ? 'on' : ''} onClick={() => patch({ pipShape: shape })}>
-                    {shape === 'circle' ? '圆形' : '方形'}
-                  </button>
-                ))}
+              <Toggle label="摄像头" on={draft.cameraEnabled} onChange={(on) => patch({ cameraEnabled: on, cameraOnly: on ? draft.cameraOnly : false })} />
+            </div>
+            <div className={draft.cameraEnabled ? 'rows' : 'rows dim'}>
+              <div className="row split">
+                <span className="row-label">位置</span>
+                <div className="corner-pick" role="radiogroup" aria-label="画中画位置">
+                  {corners.map((corner) => (
+                    <button
+                      key={corner.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.pipPosition === corner.id}
+                      aria-label={corner.label}
+                      title={corner.label}
+                      className={`${corner.id} ${draft.pipPosition === corner.id ? 'on' : ''}`}
+                      disabled={!draft.cameraEnabled || draft.cameraOnly}
+                      onClick={() => patch({ pipPosition: corner.id })}
+                    />
+                  ))}
+                </div>
+                <span className="row-label push">形状</span>
+                <Segmented<PipShape>
+                  size="sm"
+                  label="画中画形状"
+                  value={draft.pipShape}
+                  onChange={(pipShape) => patch({ pipShape })}
+                  options={[{ id: 'circle', label: '圆形' }, { id: 'square', label: '方形' }]}
+                />
               </div>
-              <div className="only-cam">
-                <span>仅摄像头</span>
+              <div className="row">
+                <span className="row-label">大小</span>
+                <Slider label="画中画大小" showLabel={false} value={draft.pipSize} onChange={(pipSize) => patch({ pipSize })} />
+              </div>
+              <div className="row">
+                <span className="row-label" title="不录屏幕，只录摄像头画面">仅摄像头 <em className="row-note">不录屏幕</em></span>
                 <Toggle label="仅摄像头" on={draft.cameraOnly} onChange={(on) => patch({ cameraOnly: on, cameraEnabled: on ? true : draft.cameraEnabled })} />
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
 
       <footer className="setup-foot">
-        <div className="mouse-toggle">
-          <span className="icon-blob quiet"><IconMouse /></span>
-          <span>鼠标高亮与点击效果</span>
-          <Toggle label="鼠标高亮与点击效果" on={draft.cursorEffects} onChange={(on) => patch({ cursorEffects: on })} />
-        </div>
-        <div className="foot-group">
-          <span className="foot-label">分辨率</span>
-          <button
-            type="button"
-            className="res-chip"
-            title={draft.mode === 'region' ? '点击重新选择区域' : undefined}
-            onClick={() => {
-              if (draft.mode === 'region') void window.lightrec.openRegion()
-            }}
-          >
-            {size.text}
-          </button>
-          <span className="foot-label">帧率</span>
-          <div className="fps">
-            {[30, 60].map((fps) => (
-              <button key={fps} type="button" className={draft.fps === fps ? 'on' : ''} onClick={() => patch({ fps: fps as 30 | 60 })}>
-                {fps}
-              </button>
-            ))}
-          </div>
+        <div className="shortcut-hint">
+          <span><Keys accel={state.settings.hotkeys.toggle} /> 开始 / 暂停</span>
+          <span><Keys accel={state.settings.hotkeys.stop} /> 停止</span>
         </div>
         <button
           type="button"
@@ -197,8 +219,134 @@ export function SetupScreen({ state }: { state: AppState }) {
   )
 }
 
-function CameraPreview({ deviceName, shape, enabled }: { deviceName: string; shape: PipShape; enabled: boolean }) {
+function TrackRow({
+  icon,
+  name,
+  device,
+  on,
+  volume,
+  onToggle,
+  onVolume,
+}: {
+  icon: ReactNode
+  name: string
+  device: string
+  on: boolean
+  volume: number
+  onToggle: (on: boolean) => void
+  onVolume: (volume: number) => void
+}) {
+  return (
+    <div className={on ? 'track' : 'track off'}>
+      <div className="track-top">
+        <span className="track-icon">{icon}</span>
+        <div className="track-text">
+          <div className="track-name">{name}</div>
+          <div className="device-line" title={device}>{device}</div>
+        </div>
+        <Toggle label={name} on={on} onChange={onToggle} />
+      </div>
+      <Slider label={`${name}音量`} showLabel={false} value={volume} onChange={onVolume} />
+    </div>
+  )
+}
+
+type Box = { left: number; top: number; width: number; height: number }
+
+function activeDisplay(draft: DraftConfig, displays: DisplayInfo[]): DisplayInfo | undefined {
+  const id = draft.mode === 'region' ? draft.region?.displayId ?? draft.displayId : draft.displayId
+  return displays.find((item) => item.id === id) ?? displays.find((item) => item.primary) ?? displays[0]
+}
+
+/** The captured area as percentages of the display. */
+function frameBox(draft: DraftConfig, display: DisplayInfo | undefined): Box {
+  if (draft.cameraOnly || !display) return { left: 0, top: 0, width: 100, height: 100 }
+  if (draft.mode === 'window') return { left: 16, top: 14, width: 68, height: 70 }
+  if (draft.mode === 'region' && draft.region) {
+    const b = display.bounds
+    const clamp = (value: number) => Math.min(100, Math.max(0, value))
+    const left = clamp(((draft.region.x - b.x) / b.width) * 100)
+    const top = clamp(((draft.region.y - b.y) / b.height) * 100)
+    return {
+      left,
+      top,
+      width: Math.min(100 - left, (draft.region.width / b.width) * 100),
+      height: Math.min(100 - top, (draft.region.height / b.height) * 100),
+    }
+  }
+  return { left: 0, top: 0, width: 100, height: 100 }
+}
+
+/** Mirrors pipFor() in the main process: size is a share of the frame's short side. */
+function pipStyle(draft: DraftConfig, frame: { w: number; h: number }): CSSProperties {
+  const basis = Math.max(1, Math.min(frame.w, frame.h))
+  const sizePx = Math.max(basis * 0.08, Math.min(basis * 0.8, (basis * draft.pipSize) / 100))
+  const margin = basis * 0.025
+  const style: CSSProperties = { width: `${(sizePx / frame.w) * 100}%` }
+  const mx = `${(margin / frame.w) * 100}%`
+  const my = `${(margin / frame.h) * 100}%`
+  if (draft.pipPosition.startsWith('t')) style.top = my
+  else style.bottom = my
+  if (draft.pipPosition.endsWith('l')) style.left = mx
+  else style.right = mx
+  return style
+}
+
+function CapturePreview({
+  draft,
+  displays,
+  cameraName,
+  onPickWindow,
+  onPickRegion,
+}: {
+  draft: DraftConfig
+  displays: DisplayInfo[]
+  cameraName: string
+  onPickWindow: () => void
+  onPickRegion: () => void
+}) {
+  const display = activeDisplay(draft, displays)
+  const ratio = display ? display.bounds.width / display.bounds.height : 16 / 9
+  const box = frameBox(draft, display)
+  const frame = { w: box.width * ratio, h: box.height }
+  const camera = draft.cameraEnabled || draft.cameraOnly
+
+  return (
+    <div className="preview-wrap">
+      <div className={`screen mode-${draft.cameraOnly ? 'camera' : draft.mode}`} style={{ ['--ar' as string]: String(ratio) }}>
+        {draft.cameraOnly ? (
+          <CameraPreview deviceName={cameraName} shape="square" enabled className="cam-full" />
+        ) : (
+          <>
+            <div className="wallpaper" />
+            {draft.mode === 'region' && <div className="region-hit" onClick={onPickRegion} title="点击重新框选" />}
+            <div
+              className="frame"
+              style={{ left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` }}
+              onClick={draft.mode === 'window' ? onPickWindow : draft.mode === 'region' ? onPickRegion : undefined}
+            >
+              {draft.mode === 'window' && (
+                <div className="mock-window">
+                  <div className="mock-bar"><i /><i /><i /><span>{draft.windowTitle ?? '点击选择要录制的窗口'}</span></div>
+                </div>
+              )}
+              {draft.mode === 'region' && <span className="corner-marks" aria-hidden />}
+              {camera && (
+                <div className={`pip ${draft.pipShape}`} style={pipStyle(draft, frame)}>
+                  <CameraPreview deviceName={cameraName} shape={draft.pipShape} enabled={draft.cameraEnabled} className="cam-fill" />
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function CameraPreview({ deviceName, enabled, className }: { deviceName: string; shape: PipShape; enabled: boolean; className: string }) {
   const [hasVideo, setHasVideo] = useState(false)
+  const videoRef = useRef<HTMLVideoElement>(null)
   useEffect(() => {
     if (!enabled) {
       setHasVideo(false)
@@ -206,7 +354,6 @@ function CameraPreview({ deviceName, shape, enabled }: { deviceName: string; sha
     }
     let stream: MediaStream | null = null
     let cancelled = false
-    const video = document.getElementById('cam-preview') as HTMLVideoElement | null
     void (async () => {
       try {
         const devices = await navigator.mediaDevices.enumerateDevices()
@@ -220,6 +367,7 @@ function CameraPreview({ deviceName, shape, enabled }: { deviceName: string; sha
           stream.getTracks().forEach((track) => track.stop())
           return
         }
+        const video = videoRef.current
         if (video) {
           video.srcObject = stream
           await video.play().catch(() => undefined)
@@ -236,9 +384,9 @@ function CameraPreview({ deviceName, shape, enabled }: { deviceName: string; sha
   }, [deviceName, enabled])
 
   return (
-    <div className={shape === 'circle' ? 'cam-preview circle' : 'cam-preview square'}>
-      <video id="cam-preview" muted autoPlay playsInline style={{ opacity: hasVideo ? 1 : 0 }} />
+    <div className={className}>
       <div className="cam-fallback" />
+      <video ref={videoRef} muted autoPlay playsInline style={{ opacity: hasVideo ? 1 : 0 }} />
     </div>
   )
 }

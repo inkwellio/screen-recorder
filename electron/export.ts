@@ -1,0 +1,91 @@
+import { spawn } from 'child_process'
+import fs from 'fs'
+import readline from 'readline'
+import { compactError } from './engine'
+import { buildExportArgs } from './plan'
+import type { ExportPreset } from '../shared/types'
+
+export type ExportOutcome =
+  | { status: 'done' }
+  | { status: 'cancelled' }
+  | { status: 'error'; error: string }
+
+export interface ExportHandle {
+  done: Promise<ExportOutcome>
+  cancel: () => Promise<void>
+}
+
+/** Parses one `-progress pipe:1` line into a 0..1 fraction, or null if it carries no progress. */
+export function progressFromLine(line: string, durationSec: number): number | null {
+  if (line.startsWith('progress=end')) return 1
+  const match = /^out_time=(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(line)
+  if (!match || durationSec <= 0) return null
+  const seconds = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
+  return Math.max(0, Math.min(0.99, seconds / durationSec))
+}
+
+export function startExport(options: {
+  ffmpeg: string
+  input: string
+  output: string
+  preset: ExportPreset
+  hasAudio: boolean
+  durationSec: number
+  onProgress: (progress: number) => void
+  log: (line: string) => void
+}): ExportHandle {
+  const args = buildExportArgs({ input: options.input, output: options.output, preset: options.preset, hasAudio: options.hasAudio })
+  options.log(`export ${args.join(' ')}`)
+  const proc = spawn(options.ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  let cancelled = false
+  let stderr = ''
+  proc.stderr.on('data', (buf: Buffer) => {
+    stderr = (stderr + buf.toString()).slice(-4000)
+  })
+  // readline keeps lines intact when a progress line is split across two chunks.
+  readline.createInterface({ input: proc.stdout }).on('line', (line) => {
+    const progress = progressFromLine(line, options.durationSec)
+    if (progress !== null) options.onProgress(progress)
+  })
+
+  const removePartial = () => {
+    try {
+      fs.rmSync(options.output, { force: true })
+    } catch (error) {
+      options.log(`无法删除未完成的导出 ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const done = new Promise<ExportOutcome>((resolve) => {
+    proc.once('error', (error) => {
+      removePartial()
+      resolve({ status: 'error', error: error.message })
+    })
+    proc.once('close', (code) => {
+      if (cancelled) {
+        removePartial()
+        resolve({ status: 'cancelled' })
+      } else if (code === 0) {
+        resolve({ status: 'done' })
+      } else {
+        removePartial()
+        resolve({ status: 'error', error: compactError(stderr) || `导出失败 (${code ?? 'null'})` })
+      }
+    })
+  })
+
+  return {
+    done,
+    async cancel() {
+      cancelled = true
+      if (proc.exitCode === null && proc.signalCode === null) {
+        try {
+          proc.kill('SIGKILL')
+        } catch {
+          /* already gone */
+        }
+      }
+      await done
+    },
+  }
+}

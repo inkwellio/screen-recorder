@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
-import type { AppState, Hotkeys } from '../../shared/types'
-import { IconAudio, IconCamera, IconHotkey, IconSave } from '../components/icons'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { AppState, DeviceInfo, Hotkeys } from '../../shared/types'
+import { Keys } from '../components/chrome'
+import { IconAudio, IconCamera, IconFolder, IconHotkey, IconMic, IconSave, IconSpeaker } from '../components/icons'
+import { Select } from '../components/Select'
 import { acceleratorFromEvent } from '../lib/format'
 
 export function SettingsScreen({ state }: { state: AppState }) {
@@ -12,6 +14,11 @@ export function SettingsScreen({ state }: { state: AppState }) {
     const onKey = (event: KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
+      if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+        setListening(null)
+        setHint(null)
+        return
+      }
       const accel = acceleratorFromEvent(event)
       if (!accel) return
       const others = (Object.entries(state.settings.hotkeys) as Array<[keyof Hotkeys, string]>).filter(([key]) => key !== listening)
@@ -27,96 +34,147 @@ export function SettingsScreen({ state }: { state: AppState }) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [listening, state.settings.hotkeys])
 
+  const hotkeys: Array<{ key: keyof Hotkeys; label: string; desc: string }> = [
+    { key: 'toggle', label: '开始 / 暂停', desc: '空闲时开始录制，录制中暂停或继续' },
+    { key: 'stop', label: '停止录制', desc: '结束录制并进入导出' },
+    { key: 'region', label: '选择区域', desc: '打开框选浮层，重新划定录制区域' },
+  ]
+
   return (
     <main className="settings">
+      <div className="page-head">
+        <div>
+          <h1>设置</h1>
+          <p>热键、设备与保存位置会自动保存</p>
+        </div>
+      </div>
       <div className="settings-grid">
-        <section className="card">
-          <div className="card-title">
-            <span className="icon-blob"><IconHotkey /></span>
-            <span>
-              全局热键
-              <small>在任意全屏应用或游戏内均可触发</small>
-            </span>
-          </div>
-          <HotkeyRow label="开始 / 暂停" value={listening === 'toggle' ? '请按下快捷键' : state.settings.hotkeys.toggle} active={listening === 'toggle'} onClick={() => setListening('toggle')} />
-          <HotkeyRow label="停止" value={listening === 'stop' ? '请按下快捷键' : state.settings.hotkeys.stop} active={listening === 'stop'} onClick={() => setListening('stop')} />
-          <HotkeyRow label="选择区域" value={listening === 'region' ? '请按下快捷键' : state.settings.hotkeys.region} active={listening === 'region'} onClick={() => setListening('region')} />
-          {hint && <p className="hint">{hint}</p>}
-        </section>
+        <div className="side">
+          <section className="card">
+            <div className="card-h">
+              <div className="card-title">
+                <span className="icon-blob"><IconHotkey /></span>
+                <span>
+                  全局热键
+                  <small>在任意全屏应用或游戏内均可触发</small>
+                </span>
+              </div>
+            </div>
+            <div className="rows">
+              {hotkeys.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={listening === item.key ? 'row hotkey on' : 'row hotkey'}
+                  onClick={() => {
+                    setHint(null)
+                    setListening(listening === item.key ? null : item.key)
+                  }}
+                >
+                  <span className="row-label">
+                    {item.label}
+                    <small>{item.desc}</small>
+                  </span>
+                  {listening === item.key ? <span className="listening">请按下组合键…</span> : <Keys accel={state.settings.hotkeys[item.key]} />}
+                </button>
+              ))}
+            </div>
+            {hint ? <p className="hint">{hint}</p> : <p className="sub-hint">点击一行后按下新的组合键，按 Esc 取消</p>}
+          </section>
+          <section className="card">
+            <div className="card-h">
+              <div className="card-title">
+                <span className="icon-blob"><IconSave /></span>
+                <span>
+                  保存文件夹
+                  <small>导出的视频默认存放在这里</small>
+                </span>
+              </div>
+            </div>
+            <div className="path-row">
+              <IconFolder />
+              <span title={state.settings.saveDir}>{state.settings.saveDir}</span>
+              <button type="button" className="btn-ghost" onClick={() => void window.lightrec.pickDirectory()}>更改</button>
+            </div>
+          </section>
+        </div>
 
-        <section className="card">
-          <div className="card-title">
-            <span className="icon-blob"><IconAudio /></span>
-            <span>
-              音频设备
-              <small>指定系统回环输出与麦克风输入源</small>
-            </span>
-          </div>
-          <label className="select-block">
-            <span>系统声音（输出设备）</span>
-            <select
+        <div className="side">
+          <section className="card">
+            <div className="card-h">
+              <div className="card-title">
+                <span className="icon-blob"><IconAudio /></span>
+                <span>
+                  音频设备
+                  <small>指定系统回环输出与麦克风输入源</small>
+                </span>
+              </div>
+            </div>
+            <DeviceSelect
+              label="系统声音（输出设备）"
               value={state.settings.systemDeviceId}
-              onChange={(event) => void window.lightrec.updateSettings({ systemDeviceId: event.target.value })}
-            >
-              {state.devices.system.length === 0 && <option value="">未检测到设备</option>}
-              {state.devices.system.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
-            </select>
-          </label>
-          <label className="select-block">
-            <span>麦克风（输入设备）</span>
-            <select
+              devices={state.devices.system}
+              icon={<IconSpeaker />}
+              onChange={(systemDeviceId) => void window.lightrec.updateSettings({ systemDeviceId })}
+            />
+            <DeviceSelect
+              label="麦克风（输入设备）"
               value={state.settings.micDeviceId}
-              onChange={(event) => void window.lightrec.updateSettings({ micDeviceId: event.target.value })}
-            >
-              {state.devices.mic.length === 0 && <option value="">未检测到设备</option>}
-              {state.devices.mic.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
-            </select>
-          </label>
-        </section>
+              devices={state.devices.mic}
+              icon={<IconMic />}
+              onChange={(micDeviceId) => void window.lightrec.updateSettings({ micDeviceId })}
+            />
+          </section>
 
-        <section className="card">
-          <div className="card-title">
-            <span className="icon-blob"><IconSave /></span>
-            <span>
-              保存文件夹
-              <small>录制完成的视频与独立音轨默认存放位置</small>
-            </span>
-          </div>
-          <div className="path-row">
-            <span>{state.settings.saveDir}</span>
-            <button type="button" onClick={() => void window.lightrec.pickDirectory()}>更改位置</button>
-          </div>
-        </section>
-
-        <section className="card">
-          <div className="card-title">
-            <span className="icon-blob"><IconCamera /></span>
-            <span>
-              摄像头设备
-              <small>选择用于口播画中画的默认视频输入</small>
-            </span>
-          </div>
-          <label className="select-block">
-            <span>视频输入设备</span>
-            <select
+          <section className="card">
+            <div className="card-h">
+              <div className="card-title">
+                <span className="icon-blob"><IconCamera /></span>
+                <span>
+                  摄像头设备
+                  <small>用于口播画中画的视频输入</small>
+                </span>
+              </div>
+            </div>
+            <DeviceSelect
+              label="视频输入设备"
               value={state.settings.cameraDeviceId}
-              onChange={(event) => void window.lightrec.updateSettings({ cameraDeviceId: event.target.value })}
-            >
-              {state.devices.camera.length === 0 && <option value="">未检测到设备</option>}
-              {state.devices.camera.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
-            </select>
-          </label>
-        </section>
+              devices={state.devices.camera}
+              icon={<IconCamera />}
+              onChange={(cameraDeviceId) => void window.lightrec.updateSettings({ cameraDeviceId })}
+            />
+          </section>
+
+        </div>
       </div>
     </main>
   )
 }
 
-function HotkeyRow({ label, value, active, onClick }: { label: string; value: string; active: boolean; onClick: () => void }) {
+function DeviceSelect({
+  label,
+  value,
+  devices,
+  icon,
+  onChange,
+}: {
+  label: string
+  value: string
+  devices: DeviceInfo[]
+  icon: ReactNode
+  onChange: (id: string) => void
+}) {
   return (
-    <button type="button" className={active ? 'hotkey on' : 'hotkey'} onClick={onClick}>
-      <span>{label}</span>
-      <kbd>{value}</kbd>
-    </button>
+    <Select
+      label={label}
+      value={value}
+      icon={icon}
+      onChange={onChange}
+      options={devices.map((device) => ({
+        value: device.id,
+        label: device.name,
+        hint: device.id.startsWith('dshow:') ? '兼容模式（DirectShow）' : undefined,
+      }))}
+    />
   )
 }

@@ -1,0 +1,109 @@
+import { app, BrowserWindow, type BrowserWindowConstructorOptions } from 'electron'
+import path from 'path'
+
+export type Bounds = { x: number; y: number; width: number; height: number }
+
+function prefs(): BrowserWindowConstructorOptions['webPreferences'] {
+  return {
+    preload: path.join(__dirname, 'preload.js'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    backgroundThrottling: false,
+  }
+}
+
+/** Hides the window from Desktop Duplication capture (Windows 10 2004+). */
+function protect(win: BrowserWindow): void {
+  try {
+    win.setContentProtection(true)
+  } catch {
+    /* Windows 10 2004+ only; Linux capture cannot exclude windows. */
+  }
+}
+
+function load(win: BrowserWindow, view: string): void {
+  const dev = process.env.LIGHTREC_DEV_SERVER
+  if (dev) void win.loadURL(`${dev}?view=${encodeURIComponent(view)}`)
+  else void win.loadFile(path.join(__dirname, '../../dist/index.html'), { query: { view } })
+}
+
+/** Frameless, transparent, always-on-top window shared by every overlay. */
+function overlay(view: string, title: string, options: BrowserWindowConstructorOptions, contentProtected = true): BrowserWindow {
+  const win = new BrowserWindow({
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    hasShadow: false,
+    title,
+    webPreferences: prefs(),
+    ...options,
+  })
+  if (contentProtected) protect(win)
+  win.setAlwaysOnTop(true, 'screen-saver')
+  load(win, view)
+  return win
+}
+
+export function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1120,
+    height: 760,
+    minWidth: 980,
+    minHeight: 680,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    autoHideMenuBar: true,
+    title: 'LightRec',
+    icon: path.join(app.getAppPath(), 'build', 'icon.png'),
+    webPreferences: prefs(),
+  })
+  protect(win)
+  load(win, 'main')
+  win.once('ready-to-show', () => win.show())
+  return win
+}
+
+export function createRegionWindow(bounds: Bounds): BrowserWindow {
+  const win = overlay('region', 'LightRec-region', { ...bounds })
+  win.once('ready-to-show', () => win.setBounds(bounds))
+  return win
+}
+
+export function createCountdownWindow(bounds: Bounds): BrowserWindow {
+  const win = overlay('countdown', 'LightRec-countdown', { ...bounds, focusable: true })
+  win.once('ready-to-show', () => win.focus())
+  return win
+}
+
+export function createBarWindow(display: Bounds): BrowserWindow {
+  const width = 520
+  const height = 96
+  const win = overlay('bar', 'LightRec-bar', {
+    width,
+    height,
+    x: Math.round(display.x + (display.width - width) / 2),
+    y: Math.round(display.y + display.height - height - 72),
+    movable: true,
+  })
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  return win
+}
+
+/** The click-ripple overlay must stay visible in the recording, so it is not content-protected. */
+export function createCursorWindow(bounds: Bounds): BrowserWindow {
+  const win = overlay('cursor', 'LightRec-cursor', { ...bounds, focusable: false }, false)
+  win.setIgnoreMouseEvents(true, { forward: true })
+  return win
+}
+
+export function closeWindow(win: BrowserWindow | null): null {
+  if (win && !win.isDestroyed()) win.close()
+  return null
+}

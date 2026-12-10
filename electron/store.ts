@@ -5,10 +5,12 @@ import { DEFAULT_HOTKEYS, defaultDraft, type DraftConfig, type Settings } from '
 export interface Persisted {
   settings: Settings
   draft: DraftConfig
+  /** Capture backend + encoder that last started successfully, tried first next time. */
+  lastBackend?: string | null
 }
 
 export function defaultSaveDir(platform: string, videosDir: string): string {
-  if (platform === 'win32') return 'D:\\Videos\\LightRec'
+  if (platform === 'win32') return 'D:\Videos\LightRec'
   return path.join(videosDir, 'LightRec')
 }
 
@@ -22,6 +24,7 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
       cameraDeviceId: '',
     },
     draft: defaultDraft(),
+    lastBackend: null,
   }
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Persisted>
@@ -32,15 +35,40 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
         hotkeys: { ...base.settings.hotkeys, ...raw.settings?.hotkeys },
       },
       draft: { ...base.draft, ...raw.draft },
+      lastBackend: typeof raw.lastBackend === 'string' ? raw.lastBackend : null,
     }
   } catch {
     return base
   }
 }
 
+/** Writes through a temp file so a crash mid-write never leaves a truncated settings.json. */
 export function savePersisted(file: string, data: Persisted): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, JSON.stringify(data, null, 2))
+  const tmp = `${file}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2))
+  fs.renameSync(tmp, file)
+}
+
+/** Coalesces bursts of saves (e.g. dragging a slider) into one write after `delayMs`. */
+export function debouncedSaver(write: () => void, delayMs = 300): { schedule: () => void; flush: () => void } {
+  let timer: NodeJS.Timeout | null = null
+  const flush = () => {
+    if (!timer) return
+    clearTimeout(timer)
+    timer = null
+    write()
+  }
+  return {
+    schedule() {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = null
+        write()
+      }, delayMs)
+    },
+    flush,
+  }
 }
 
 export function ensureDir(dir: string): string {

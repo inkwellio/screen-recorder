@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppState, ExportPreset } from '../../shared/types'
 import { Banner } from '../components/chrome'
-import { IconCheck, IconExport, IconFolder, IconPlay } from '../components/icons'
+import { IconCheck, IconExport, IconFolder, IconPause, IconPlay } from '../components/icons'
 import { formatBytes, formatPlayer, resolutionDetail } from '../lib/format'
+
+const presets: Array<{ id: ExportPreset; title: string; tag: string; desc: string }> = [
+  { id: 'high', title: '高画质', tag: 'H.264 · 推荐', desc: '直接上传 YouTube，兼顾清晰度与文件体积' },
+  { id: 'source', title: '原画质', tag: 'near-lossless', desc: '近乎无损保留细节，适合导入剪辑软件二次调色' },
+]
 
 export function ExportScreen({ state }: { state: AppState }) {
   const result = state.result
@@ -19,26 +24,28 @@ export function ExportScreen({ state }: { state: AppState }) {
     return (
       <main className="export empty">
         <p>还没有可导出的录像</p>
-        <button type="button" className="text-btn" onClick={() => void window.lightrec.backToSetup()}>返回录制</button>
+        <button type="button" className="btn-ghost" onClick={() => void window.lightrec.backToSetup()}>返回录制</button>
       </main>
     )
   }
 
+  const running = state.exportJob.status === 'running'
+  const done = state.exportJob.status === 'done' && state.exportJob.outputPath
   const duration = result.durationSec || videoRef.current?.duration || 0
+  const pct = Math.round(progress * 100)
   const toggle = () => {
     const node = videoRef.current
     if (!node) return
     if (node.paused) void node.play()
     else node.pause()
   }
+  const tracks = [result.hasSystemAudio && '系统声音', result.hasMicAudio && '麦克风'].filter(Boolean) as string[]
+  // Mirrors the naming in the main process (a -2, -3 … suffix is added if the file exists).
+  const outName = `${result.filename.replace(/\.mp4$/i, '')}${preset === 'source' ? '-原画质' : ''}.mp4`
 
   return (
     <main className="export">
       <section className="preview-col">
-        <div className="preview-head">
-          <h2>录制预览</h2>
-          <span>{result.filename}</span>
-        </div>
         <div className="stage" onClick={toggle}>
           <video
             ref={videoRef}
@@ -52,10 +59,11 @@ export function ExportScreen({ state }: { state: AppState }) {
               <IconPlay />
             </button>
           )}
+          <span className="stage-name">{result.filename}</span>
         </div>
         <div className="transport">
           <button type="button" className="play-mini" onClick={toggle} aria-label={playing ? '暂停' : '播放'}>
-            <IconPlay />
+            {playing ? <IconPause /> : <IconPlay />}
           </button>
           <input
             type="range"
@@ -63,6 +71,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             max={duration || 0}
             step={0.1}
             value={Math.min(time, duration || 0)}
+            aria-label="播放进度"
             style={{ ['--pct' as string]: `${duration ? (time / duration) * 100 : 0}%` }}
             onChange={(event) => {
               const next = Number(event.target.value)
@@ -70,63 +79,89 @@ export function ExportScreen({ state }: { state: AppState }) {
               setTime(next)
             }}
           />
-          <span>{formatPlayer(time)} / {formatPlayer(duration)}</span>
+          <span className="time">{formatPlayer(time)} / {formatPlayer(duration)}</span>
         </div>
-        <div className="preview-foot">
-          <span>
-            {result.hasSystemAudio && result.hasMicAudio && '已包含两路独立音轨（系统声音 · 麦克风）'}
-            {result.hasSystemAudio && !result.hasMicAudio && '已包含系统声音音轨'}
-            {!result.hasSystemAudio && result.hasMicAudio && '已包含麦克风音轨'}
-            {!result.hasSystemAudio && !result.hasMicAudio && '本次录像没有音频轨'}
-          </span>
-          <span>{formatBytes(result.sizeBytes)}</span>
+        <div className="facts">
+          <div><span>分辨率</span><strong>{resolutionDetail(result.width, result.height)}</strong></div>
+          <div><span>帧率</span><strong>{result.fps} fps</strong></div>
+          <div><span>时长</span><strong>{formatPlayer(result.durationSec)}</strong></div>
+          <div><span>母版大小</span><strong>{formatBytes(result.sizeBytes)}</strong></div>
+          <div><span>音轨</span><strong>{tracks.length ? tracks.join(' · ') : '无音频'}</strong></div>
         </div>
       </section>
 
-      <section className="export-col">
-        <h2>导出设置</h2>
-        <div className="field-label">画质预设</div>
-        <button type="button" className={preset === 'high' ? 'preset on' : 'preset'} onClick={() => setPreset('high')}>
-          <span>
-            <strong>高画质 (H.264)</strong>
-            <small>推荐直接上传 YouTube，兼顾清晰度与文件体积</small>
-          </span>
-          <i>{preset === 'high' && <IconCheck />}</i>
-        </button>
-        <button type="button" className={preset === 'source' ? 'preset on' : 'preset'} onClick={() => setPreset('source')}>
-          <span>
-            <strong>原画质 (near-lossless)</strong>
-            <small>近乎无损保留细节，适合导入剪辑软件二次调色</small>
-          </span>
-          <i>{preset === 'source' && <IconCheck />}</i>
-        </button>
-        <dl className="meta">
-          <div><dt>分辨率</dt><dd>{resolutionDetail(result.width, result.height)}</dd></div>
-          <div><dt>帧率</dt><dd>{result.fps} fps</dd></div>
-          <div>
-            <dt>保存路径</dt>
-            <dd>
-              <button type="button" className="path-mini" onClick={() => void window.lightrec.pickDirectory()}>
-                <IconFolder /> {state.settings.saveDir}
-              </button>
-            </dd>
+      <section className="card export-col">
+        <div className="card-h">
+          <div className="card-title">
+            <span className="icon-blob"><IconExport /></span>
+            <span>
+              导出设置
+              <small>选择画质预设后导出为 MP4</small>
+            </span>
           </div>
+        </div>
+        <div className="presets" role="radiogroup" aria-label="画质预设">
+          {presets.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="radio"
+              aria-checked={preset === item.id}
+              disabled={running}
+              className={preset === item.id ? 'preset on' : 'preset'}
+              onClick={() => setPreset(item.id)}
+            >
+              <i>{preset === item.id && <IconCheck />}</i>
+              <span>
+                <strong>{item.title} <em>{item.tag}</em></strong>
+                <small>{item.desc}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="save-to">
+          <span className="row-label">保存到</span>
+          <button type="button" className="path-mini" title={state.settings.saveDir} onClick={() => void window.lightrec.pickDirectory()}>
+            <IconFolder /> <span>{state.settings.saveDir}</span>
+          </button>
+        </div>
+        <dl className="out-spec">
+          <div><dt>文件名</dt><dd title={outName}>{outName}</dd></div>
+          <div><dt>视频</dt><dd>H.264 · {preset === 'high' ? 'CRF 18' : 'CRF 6'} · {result.fps} fps</dd></div>
+          <div><dt>色彩</dt><dd>BT.709 · {preset === 'high' ? '有限范围 (TV)' : '全范围 (PC)'}</dd></div>
+          <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${tracks.length} 条音轨` : '无音频'}</dd></div>
         </dl>
         <Banner error={state.exportJob.error} warning={null} />
-        <button
-          type="button"
-          className="export-btn"
-          disabled={state.exportJob.status === 'running'}
-          onClick={() => void window.lightrec.exportVideo(preset)}
-        >
-          <IconExport />
-          {state.exportJob.status === 'running' ? `导出中 ${Math.round(progress * 100)}%` : '导出 MP4'}
-        </button>
-        {state.exportJob.status === 'done' && state.exportJob.outputPath && (
-          <button type="button" className="done-link" onClick={() => void window.lightrec.revealPath(state.exportJob.outputPath!)}>
-            已导出，打开所在位置
+        <div className="export-actions">
+          {done && (
+            <div className="done-card">
+              <span className="done-icon"><IconCheck /></span>
+              <span>
+                导出完成
+                <small title={state.exportJob.outputPath!}>{state.exportJob.outputPath}</small>
+              </span>
+              <button type="button" className="btn-ghost" onClick={() => void window.lightrec.revealPath(state.exportJob.outputPath!)}>
+                打开位置
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className={running ? 'export-btn running' : 'export-btn'}
+            disabled={running}
+            style={{ ['--p' as string]: `${running ? pct : 0}%` }}
+            onClick={() => void window.lightrec.exportVideo(preset)}
+          >
+            <span className="export-fill" aria-hidden />
+            <span className="export-label">
+              <IconExport />
+              {running ? `正在导出 ${pct}%` : done ? '再导出一份' : '导出 MP4'}
+            </span>
           </button>
-        )}
+          {running && (
+            <button type="button" className="btn-ghost cancel" onClick={() => void window.lightrec.cancelExport()}>取消导出</button>
+          )}
+        </div>
       </section>
     </main>
   )

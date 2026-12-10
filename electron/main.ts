@@ -1,19 +1,27 @@
-import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, protocol, screen, shell, type BrowserWindowConstructorOptions } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, screen, shell } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { Readable } from 'stream'
-import type { ChildProcess } from 'child_process'
-import { spawn } from 'child_process'
 import type { AttemptInput } from './attempts'
-import { backendLabel, buildAttempts } from './attempts'
+import { backendLabel, buildAttempts, preferBackend } from './attempts'
 import { startAudioPump, type PumpHandle } from './audio-feed'
 import { resolveAudioHelper, resolveFfmpeg, resolveFfprobe } from './binaries'
 import { startCursorTracker } from './cursor-track'
 import { isLoopbackName, listDevices, type DeviceCatalog } from './devices'
 import { compactError, LiveEncode, remuxPreview } from './engine'
+import { startExport, type ExportHandle } from './export'
+import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { buildExportArgs, even } from './plan'
-import { ensureDir, loadPersisted, savePersisted } from './store'
+import { even } from './plan'
+import { dropSegments, purgeStaleSessions, removeDir, sessionsRoot } from './sessions'
+import { debouncedSaver, ensureDir, loadPersisted, savePersisted } from './store'
+import {
+  closeWindow,
+  createBarWindow,
+  createCountdownWindow,
+  createCursorWindow,
+  createMainWindow as buildMainWindow,
+  createRegionWindow,
+} from './windows'
 import type { AudioRequest } from './plan'
 import type {
   AppState,
@@ -27,12 +35,7 @@ import type {
   Settings,
 } from '../shared/types'
 
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: 'media',
-    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true, corsEnabled: true },
-  },
-])
+registerMediaScheme()
 
 if (process.platform === 'linux') app.commandLine.appendSwitch('enable-transparent-visuals')
 app.setName('LightRec')
@@ -61,7 +64,10 @@ let regionConfirmed = false
 let encode: LiveEncode | null = null
 let pump: PumpHandle | null = null
 let cursorCtl: { stop: () => void } | null = null
-let exportProc: ChildProcess | null = null
+let exportJob: ExportHandle | null = null
+/** Set once the current result has been exported, so its session folder may be removed. */
+let resultExported = false
+let lastBackend: string | null = null
 let tickTimer: NodeJS.Timeout | null = null
 let segmentStartedAt = 0
 let elapsedBase = 0
@@ -76,6 +82,11 @@ let session: {
   hasSystem: boolean
   hasMic: boolean
   micVolume: number
+  /**
+   * Backend + encoder of the first segment. Later segments must use the same one,
+   * otherwise the stream-copy concat in remuxPreview mixes incompatible streams.
+   */
+  backend: string | null
 } | null = null
 
 function log(line: string): void {
@@ -85,30 +96,6 @@ function log(line: string): void {
   fs.appendFile(logFile, `${text}\n`, () => undefined)
 }
 
-function prefs(): BrowserWindowConstructorOptions['webPreferences'] {
-  return {
-    preload: path.join(__dirname, 'preload.js'),
-    contextIsolation: true,
-    nodeIntegration: false,
-    sandbox: true,
-    backgroundThrottling: false,
-  }
-}
-
-function protect(win: BrowserWindow): void {
-  try {
-    win.setContentProtection(true)
-  } catch {
-    /* Windows 10 2004+ only; Linux capture cannot exclude windows. */
-  }
-}
-
-function load(win: BrowserWindow, view: string): void {
-  const dev = process.env.LIGHTREC_DEV_SERVER
-  if (dev) void win.loadURL(`${dev}?view=${encodeURIComponent(view)}`)
-  else void win.loadFile(path.join(__dirname, '../../dist/index.html'), { query: { view } })
-}
-
 function broadcast(): void {
   const snapshot = structuredClone(state)
   for (const win of [mainWindow, barWindow]) {
@@ -116,9 +103,24 @@ function broadcast(): void {
   }
 }
 
-function persist(): void {
+const saver = debouncedSaver(() => {
   if (!storeFile) return
-  savePersisted(storeFile, { settings: state.settings, draft: state.draft })
+  try {
+    savePersisted(storeFile, { settings: state.settings, draft: state.draft, lastBackend })
+  } catch (error) {
+    log(`无法保存设置 ${error instanceof Error ? error.message : String(error)}`)
+  }
+})
+
+function persist(): void {
+  saver.schedule()
+}
+
+/** Deletes the finished recording's working folder once it has been exported. */
+function releaseResult(): void {
+  const result = state.result
+  if (result && resultExported) removeDir(path.dirname(result.previewPath), log)
+  resultExported = false
 }
 
 function displaysNow(): DisplayInfo[] {
@@ -345,12 +347,6 @@ function stamp(date = new Date()): { id: string; filename: string } {
   return { id: `${day}_${hm}-${p(date.getSeconds())}`, filename: `${day}_${hm}.mp4` }
 }
 
-function mediaUrl(file: string): string {
-  const normalized = file.replace(/\\/g, '/')
-  const prefixed = normalized.startsWith('/') ? normalized : `/${normalized}`
-  return `media://local${encodeURI(prefixed)}`
-}
-
 async function startSegment(): Promise<void> {
   const geo = geometry()
   if (!geo && !(state.draft.mode === 'window' && state.draft.windowTitle)) throw new Error('找不到可录制的屏幕区域')
@@ -388,8 +384,11 @@ async function startSegment(): Promise<void> {
     output,
     caps,
   }
-  const attempts = buildAttempts(input)
-  if (!attempts.length) throw new Error('当前环境没有可用的屏幕采集后端')
+  const all = buildAttempts(input)
+  if (!all.length) throw new Error('当前环境没有可用的屏幕采集后端')
+  const locked = session!.backend
+  const attempts = locked ? all.filter((attempt) => attempt.backend === locked) : preferBackend(all, lastBackend)
+  if (!attempts.length) throw new Error(`本次录制使用的 ${locked} 已不可用，无法继续录制`)
   let lastError: Error | null = null
   for (const attempt of attempts) {
     const live = new LiveEncode()
@@ -397,6 +396,11 @@ async function startSegment(): Promise<void> {
       await live.start(ffmpegBin, attempt.request, pump, log)
       encode = live
       session!.segments.push(output)
+      session!.backend = attempt.backend
+      if (lastBackend !== attempt.backend) {
+        lastBackend = attempt.backend
+        persist()
+      }
       state.recording.backend = backendLabel(attempt.backend)
       if (process.platform === 'win32' && attempt.backend.startsWith('gdigrab')) {
         state.warning = '正在使用 GDI 采集。录制条可能被拍进画面；ddagrab（Desktop Duplication）才会排除已设置内容保护的窗口。'
@@ -461,23 +465,7 @@ function regionInitPayload(): RegionInit {
 }
 
 function createMainWindow(): void {
-  mainWindow = new BrowserWindow({
-    width: 1120,
-    height: 760,
-    minWidth: 980,
-    minHeight: 680,
-    show: false,
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    autoHideMenuBar: true,
-    title: 'LightRec',
-    icon: path.join(app.getAppPath(), 'build', 'icon.png'),
-    webPreferences: prefs(),
-  })
-  protect(mainWindow)
-  load(mainWindow, 'main')
-  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  mainWindow = buildMainWindow()
   mainWindow.on('close', (event) => {
     if (quitting) return
     const busy = state.recording.status === 'recording' || state.recording.status === 'paused' || state.recording.status === 'countdown'
@@ -499,27 +487,7 @@ function openRegion(startAfter: boolean): void {
     regionWindow.focus()
     return
   }
-  const bounds = virtualBounds()
-  regionWindow = new BrowserWindow({
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    resizable: false,
-    movable: false,
-    hasShadow: false,
-    title: 'LightRec-region',
-    webPreferences: prefs(),
-  })
-  protect(regionWindow)
-  regionWindow.setAlwaysOnTop(true, 'screen-saver')
-  regionWindow.once('ready-to-show', () => regionWindow?.setBounds(bounds))
-  load(regionWindow, 'region')
+  regionWindow = createRegionWindow(virtualBounds())
   mainWindow?.minimize()
   regionWindow.on('closed', () => {
     regionWindow = null
@@ -528,87 +496,28 @@ function openRegion(startAfter: boolean): void {
 }
 
 function closeRegion(): void {
-  if (regionWindow && !regionWindow.isDestroyed()) regionWindow.close()
-  regionWindow = null
+  regionWindow = closeWindow(regionWindow)
 }
 
 function showCountdown(): void {
-  const bounds = activeDisplay()?.bounds ?? virtualBounds()
-  countdownWindow = new BrowserWindow({
-    ...bounds,
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    resizable: false,
-    movable: false,
-    hasShadow: false,
-    focusable: true,
-    title: 'LightRec-countdown',
-    webPreferences: prefs(),
-  })
-  protect(countdownWindow)
-  countdownWindow.setAlwaysOnTop(true, 'screen-saver')
-  load(countdownWindow, 'countdown')
-  countdownWindow.once('ready-to-show', () => countdownWindow?.focus())
+  countdownWindow = createCountdownWindow(activeDisplay()?.bounds ?? virtualBounds())
 }
 
 function closeCountdown(): void {
-  if (countdownWindow && !countdownWindow.isDestroyed()) countdownWindow.close()
-  countdownWindow = null
+  countdownWindow = closeWindow(countdownWindow)
 }
 
 function showBar(): void {
-  const bounds = activeDisplay()?.bounds ?? virtualBounds()
-  const width = 520
-  const height = 96
-  barWindow = new BrowserWindow({
-    width,
-    height,
-    x: Math.round(bounds.x + (bounds.width - width) / 2),
-    y: Math.round(bounds.y + bounds.height - height - 72),
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    resizable: false,
-    hasShadow: false,
-    title: 'LightRec-bar',
-    webPreferences: prefs(),
-  })
-  protect(barWindow)
-  barWindow.setAlwaysOnTop(true, 'screen-saver')
-  barWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  load(barWindow, 'bar')
+  barWindow = createBarWindow(activeDisplay()?.bounds ?? virtualBounds())
 }
 
 function closeBar(): void {
-  if (barWindow && !barWindow.isDestroyed()) barWindow.close()
-  barWindow = null
+  barWindow = closeWindow(barWindow)
 }
 
 function showCursor(): void {
   if (!state.draft.cursorEffects) return
-  const bounds = activeDisplay()?.bounds ?? virtualBounds()
-  cursorWindow = new BrowserWindow({
-    ...bounds,
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    focusable: false,
-    resizable: false,
-    movable: false,
-    hasShadow: false,
-    title: 'LightRec-cursor',
-    webPreferences: prefs(),
-  })
-  cursorWindow.setIgnoreMouseEvents(true, { forward: true })
-  cursorWindow.setAlwaysOnTop(true, 'screen-saver')
-  load(cursorWindow, 'cursor')
+  cursorWindow = createCursorWindow(activeDisplay()?.bounds ?? virtualBounds())
   cursorCtl = startCursorTracker({
     platform: process.platform,
     helperPath,
@@ -622,8 +531,7 @@ function showCursor(): void {
 function closeCursor(): void {
   cursorCtl?.stop()
   cursorCtl = null
-  if (cursorWindow && !cursorWindow.isDestroyed()) cursorWindow.close()
-  cursorWindow = null
+  cursorWindow = closeWindow(cursorWindow)
 }
 
 function registerHotkeys(): void {
@@ -709,13 +617,14 @@ async function finishCountdown(): Promise<void> {
     state.warning = `无法创建 ${requestedDir}，已改用 ${saveDir}`
   }
   session = {
-    dir: ensureDir(path.join(saveDir, '.lightrec', 'sessions', named.id)),
+    dir: ensureDir(path.join(sessionsRoot(saveDir), named.id)),
     id: named.id,
     filename: named.filename,
     segments: [],
     hasSystem: state.draft.systemAudioEnabled,
     hasMic: state.draft.micEnabled,
     micVolume: state.draft.micVolume,
+    backend: null,
   }
   sessionLocked = false
   elapsedBase = 0
@@ -733,6 +642,7 @@ async function finishCountdown(): Promise<void> {
     stopPump()
     closeBar()
     closeCursor()
+    if (session && !session.segments.length) removeDir(session.dir, log)
     session = null
     sessionLocked = false
     state.recording.status = 'idle'
@@ -811,10 +721,16 @@ async function stopRecording(): Promise<void> {
   segmentStartedAt = 0
   elapsedBase = 0
   try {
-    if (!current || !current.segments.length) throw new Error('没有写到磁盘的片段')
+    if (!current || !current.segments.length) {
+      if (current) removeDir(current.dir, log)
+      throw new Error('没有写到磁盘的片段')
+    }
     const previewPath = path.join(current.dir, 'preview.mp4')
     await remuxPreview(ffmpegBin, current.segments, previewPath)
     const info = await probeMedia(ffprobeBin, previewPath)
+    // The preview now holds everything; the raw segments would only double the disk use.
+    dropSegments(current.segments, current.dir, log)
+    releaseResult()
     const result: RecordingResult = {
       id: current.id,
       filename: current.filename,
@@ -845,58 +761,6 @@ async function stopRecording(): Promise<void> {
   mainWindow?.show()
   mainWindow?.focus()
   broadcast()
-}
-
-function allowedMedia(file: string): boolean {
-  const resolved = path.resolve(file)
-  const roots = [state.settings.saveDir, app.getPath('temp'), app.getPath('videos'), app.getPath('home')]
-  return roots.some((root) => {
-    const base = path.resolve(root)
-    return resolved === base || resolved.startsWith(base + path.sep)
-  })
-}
-
-function registerProtocol(): void {
-  protocol.handle('media', async (request) => {
-    try {
-      const url = new URL(request.url)
-      let filePath = decodeURIComponent(url.pathname)
-      if (process.platform === 'win32' && /^\/[A-Za-z]:\//.test(filePath)) filePath = filePath.slice(1)
-      if (!allowedMedia(filePath) || !fs.existsSync(filePath)) return new Response('forbidden', { status: 403 })
-      const stat = fs.statSync(filePath)
-      const range = request.headers.get('range')
-      const contentType = 'video/mp4'
-      if (range) {
-        const match = /bytes=(\d+)-(\d*)/.exec(range)
-        if (!match) return new Response('bad range', { status: 416 })
-        const start = Number(match[1])
-        const end = match[2] ? Number(match[2]) : stat.size - 1
-        if (start > end || start >= stat.size) return new Response('bad range', { status: 416 })
-        const stream = fs.createReadStream(filePath, { start, end })
-        return new Response(Readable.toWeb(stream) as ReadableStream, {
-          status: 206,
-          headers: {
-            'Content-Type': contentType,
-            'Content-Length': String(end - start + 1),
-            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-            'Accept-Ranges': 'bytes',
-          },
-        })
-      }
-      const stream = fs.createReadStream(filePath)
-      return new Response(Readable.toWeb(stream) as ReadableStream, {
-        status: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Content-Length': String(stat.size),
-          'Accept-Ranges': 'bytes',
-        },
-      })
-    } catch (error) {
-      log(`media protocol ${error instanceof Error ? error.message : String(error)}`)
-      return new Response('error', { status: 500 })
-    }
-  })
 }
 
 function registerIpc(): void {
@@ -1041,8 +905,9 @@ function registerIpc(): void {
   ipcMain.handle('countdown:done', () => finishCountdown())
   ipcMain.handle('countdown:cancel', () => cancelCountdown())
   ipcMain.handle('export:start', async (_event, preset: ExportPreset) => {
-    if (!state.result || state.exportJob.status === 'running') return
-    const base = state.result.filename.replace(/\.mp4$/i, '')
+    const result = state.result
+    if (!result || exportJob) return
+    const base = result.filename.replace(/\.mp4$/i, '')
     const suffix = preset === 'source' ? '-原画质' : ''
     let output = path.join(state.settings.saveDir, `${base}${suffix}.mp4`)
     let n = 2
@@ -1050,65 +915,57 @@ function registerIpc(): void {
       output = path.join(state.settings.saveDir, `${base}${suffix}-${n}.mp4`)
       n += 1
     }
-    ensureDir(state.settings.saveDir)
+    try {
+      ensureDir(state.settings.saveDir)
+    } catch (error) {
+      state.exportJob = { status: 'error', progress: 0, preset, outputPath: null, error: error instanceof Error ? error.message : '无法创建保存目录' }
+      broadcast()
+      return
+    }
     state.exportJob = { status: 'running', progress: 0, preset, outputPath: output, error: null }
     broadcast()
-    const hasAudio = state.result.hasSystemAudio || state.result.hasMicAudio
-    const args = buildExportArgs({ input: state.result.previewPath, output, preset, hasAudio })
-    log(`export ${args.join(' ')}`)
-    const proc = spawn(ffmpegBin, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
-    exportProc = proc
-    let stderr = ''
-    proc.stderr.on('data', (buf: Buffer) => {
-      stderr = (stderr + buf.toString()).slice(-4000)
+    const job = startExport({
+      ffmpeg: ffmpegBin,
+      input: result.previewPath,
+      output,
+      preset,
+      hasAudio: result.hasSystemAudio || result.hasMicAudio,
+      durationSec: result.durationSec,
+      onProgress: (progress) => {
+        state.exportJob.progress = progress
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('export:progress', progress)
+      },
+      log,
     })
-    proc.stdout.on('data', (buf: Buffer) => {
-      const duration = state.result?.durationSec ?? 0
-      for (const line of buf.toString().split(/\r?\n/)) {
-        const match = line.match(/^out_time=(\d+):(\d+):(\d+(?:\.\d+)?)/)
-        if (match && duration > 0) {
-          const seconds = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
-          state.exportJob.progress = Math.max(0, Math.min(0.99, seconds / duration))
-          mainWindow?.webContents.send('export:progress', state.exportJob.progress)
-        }
-        if (line.startsWith('progress=end')) {
-          state.exportJob.progress = 1
-          mainWindow?.webContents.send('export:progress', 1)
-        }
-      }
-    })
-    proc.once('exit', (code) => {
-      exportProc = null
-      if (code === 0) {
-        state.exportJob.status = 'done'
-        state.exportJob.progress = 1
-        state.exportJob.error = null
-      } else if (state.exportJob.status === 'running') {
-        state.exportJob.status = 'error'
-        state.exportJob.error = compactError(stderr) || `导出失败 (${code ?? 'null'})`
-      }
-      broadcast()
-    })
+    exportJob = job
+    const outcome = await job.done
+    exportJob = null
+    if (outcome.status === 'done') {
+      resultExported = true
+      state.exportJob = { ...state.exportJob, status: 'done', progress: 1, error: null }
+    } else if (outcome.status === 'cancelled') {
+      state.exportJob = { ...state.exportJob, status: 'idle', progress: 0, outputPath: null, error: '已取消导出' }
+    } else {
+      state.exportJob = { ...state.exportJob, status: 'error', outputPath: null, error: outcome.error }
+    }
+    broadcast()
   })
   ipcMain.handle('export:cancel', async () => {
-    if (exportProc) {
-      await new Promise<void>((resolve) => {
-        exportProc?.once('exit', () => resolve())
-        try {
-          exportProc?.kill('SIGKILL')
-        } catch {
-          resolve()
-        }
-      })
-    }
-    if (state.exportJob.status === 'running') state.exportJob = { ...state.exportJob, status: 'idle', error: '已取消导出' }
-    broadcast()
+    // The export:start handler records the outcome and broadcasts it.
+    await exportJob?.cancel()
   })
   ipcMain.handle('shell:reveal', (_event, target: string) => {
     if (target && fs.existsSync(target)) shell.showItemInFolder(target)
     else shell.openPath(state.settings.saveDir)
   })
   ipcMain.handle('nav:setup', () => {
+    // Leaving the export page while an export runs would orphan it; keep the page.
+    if (state.view === 'export' && exportJob) return
+    if (state.view === 'export' && resultExported) {
+      releaseResult()
+      state.result = null
+      state.exportJob = { status: 'idle', progress: 0, preset: null, outputPath: null, error: null }
+    }
     state.view = 'setup'
     state.error = null
     broadcast()
@@ -1136,6 +993,7 @@ async function boot(): Promise<void> {
   storeFile = path.join(app.getPath('userData'), 'settings.json')
   logFile = path.join(app.getPath('userData'), 'lightrec.log')
   const persisted = loadPersisted(storeFile, process.platform, app.getPath('videos'))
+  lastBackend = persisted.lastBackend ?? null
   state = {
     view: 'setup',
     draft: persisted.draft,
@@ -1156,6 +1014,8 @@ async function boot(): Promise<void> {
     state.warning = '默认的 D:\\Videos\\LightRec 不可用，已改用视频文件夹'
   }
   ensureRegion()
+  const purged = purgeStaleSessions(sessionsRoot(state.settings.saveDir), { log })
+  if (purged.length) log(`清理了 ${purged.length} 个过期的临时录制目录`)
   caps = await probeCaps(ffmpegBin)
   log(`ffmpeg=${ffmpegBin} caps=${JSON.stringify(caps)} helper=${helperPath ?? 'none'}`)
   await refreshDevices()
@@ -1165,7 +1025,7 @@ async function boot(): Promise<void> {
     callback(permission === 'media' || permission === 'display-capture')
   })
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'media' || permission === 'display-capture')
-  registerProtocol()
+  handleMediaProtocol(() => state.result?.previewPath ?? null, log)
   registerIpc()
   createMainWindow()
   registerHotkeys()
@@ -1182,7 +1042,9 @@ async function boot(): Promise<void> {
   app.on('before-quit', () => {
     quitting = true
     stopPump()
-    exportProc?.kill('SIGKILL')
+    void exportJob?.cancel()
+    releaseResult()
+    saver.flush()
   })
 }
 

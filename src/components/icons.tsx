@@ -52,8 +52,8 @@ export const IconClose = (props: IconProps) => <svg {...base(props)}><path d="M6
 export const IconFolder = (props: IconProps) => (
   <svg {...base(props)}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" /></svg>
 )
-export const IconPlay = (props: IconProps) => <svg {...base(props)} fill="currentColor" stroke="none"><path d="M9 7.5v9l8-4.5-8-4.5z" /></svg>
-export const IconPause = (props: IconProps) => <svg {...base(props)}><path d="M9 7v10M15 7v10" /></svg>
+export const IconPlay = (props: IconProps) => <svg {...base(props)} fill="currentColor" strokeWidth={2}><path d="M8 5.5v13l11-6.5-11-6.5z" /></svg>
+export const IconPause = (props: IconProps) => <svg {...base(props)} strokeWidth={2.6}><path d="M8.5 6v12M15.5 6v12" /></svg>
 export const IconStop = (props: IconProps) => <svg {...base(props)} fill="currentColor" stroke="none"><rect x="7" y="7" width="10" height="10" rx="1.5" /></svg>
 export const IconCheck = (props: IconProps) => <svg {...base(props)}><path d="M5 12.5 9.2 17 19 7" /></svg>
 export const IconLock = (props: IconProps) => (
