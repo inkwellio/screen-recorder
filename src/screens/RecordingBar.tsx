@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconCamera, IconMic, IconPause, IconPlay, IconStop } from '../components/icons'
+import { IconCamera, IconMic, IconPause, IconPlay, IconScript, IconStop } from '../components/icons'
 import { formatClock } from '../lib/format'
 import { useAppState } from '../hooks'
 
@@ -15,6 +15,8 @@ export function RecordingBar() {
   const paused = Boolean(state?.recording.paused || state?.recording.status === 'paused')
   const micOn = state?.recording.micEnabled ?? false
   const camOn = state?.recording.cameraEnabled ?? false
+  const hasScript = Boolean(state?.settings.prompter.text.trim())
+  const prompterOn = state?.recording.prompterVisible ?? false
   return (
     <div className="bar-root">
       <div className={paused ? 'recbar paused' : 'recbar'}>
@@ -36,6 +38,11 @@ export function RecordingBar() {
         <button type="button" className={camOn ? 'bar-icon on' : 'bar-icon'} aria-label="摄像头" title="摄像头：录制中切换会重启采集，画面会中断约 1–2 秒" onClick={() => void window.lightrec.toggleCamera()}>
           <IconCamera />
         </button>
+        {hasScript && (
+          <button type="button" className={prompterOn ? 'bar-icon on' : 'bar-icon'} aria-label="提词器" title={prompterOn ? '隐藏提词器' : '显示提词器'} onClick={() => void window.lightrec.togglePrompter()}>
+            <IconScript />
+          </button>
+        )}
       </div>
     </div>
   )

@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { MachineProfile } from '../shared/quality'
-import { DEFAULT_HOTKEYS, defaultDraft, type DraftConfig, type Settings } from '../shared/types'
+import { DEFAULT_HOTKEYS, defaultDraft, defaultPrompter, type DraftConfig, type Settings } from '../shared/types'
 
 export interface Persisted {
   settings: Settings
@@ -25,6 +25,7 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
       systemDeviceId: '',
       micDeviceId: '',
       cameraDeviceId: '',
+      prompter: defaultPrompter(),
     },
     draft: defaultDraft(),
     lastBackend: null,
@@ -37,6 +38,7 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
         ...base.settings,
         ...raw.settings,
         hotkeys: { ...base.settings.hotkeys, ...raw.settings?.hotkeys },
+        prompter: { ...base.settings.prompter, ...raw.settings?.prompter },
       },
       draft: { ...base.draft, ...raw.draft },
       lastBackend: typeof raw.lastBackend === 'string' ? raw.lastBackend : null,

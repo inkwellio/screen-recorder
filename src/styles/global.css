@@ -361,6 +361,11 @@ label.foot-item { cursor: pointer; }
 .corner-pick .br { right: 4px; bottom: 4px; }
 
 .setup-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.prompter-entry { display: flex; align-items: center; gap: 14px; }
+.script-btn { height: 32px; padding: 0 12px; font-size: 12.5px; color: var(--text); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-sm); }
+.script-btn svg { width: 15px; height: 15px; }
+.script-btn em { font-style: normal; font-weight: 550; color: var(--faint); margin-left: 2px; }
+.setup-foot .shortcut-hint { margin-left: auto; }
 .shortcut-hint { display: flex; align-items: center; gap: 18px; color: var(--faint); font-size: 12px; }
 .shortcut-hint > span { display: flex; align-items: center; gap: 8px; }
 .record-btn {
@@ -397,6 +402,28 @@ label.foot-item { cursor: pointer; }
 .win img, .win-empty { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 7px; background: var(--surface-3); display: block; }
 .win span { display: block; margin-top: 8px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .muted { color: var(--muted); font-size: 13px; padding: 24px 0; text-align: center; }
+.modal-sub { margin-top: 3px; color: var(--faint); font-size: 12px; }
+.prompter-editor { width: min(720px, calc(100% - 48px)); display: flex; flex-direction: column; gap: 12px; }
+.prompter-editor .modal-h { margin-bottom: 0; align-items: flex-start; }
+.script-input {
+  width: 100%; min-height: 220px; height: 34vh; resize: vertical; padding: 14px 16px; border-radius: 12px; outline: none;
+  background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text); box-shadow: var(--shadow-sm);
+  font: inherit; font-size: 15px; line-height: 1.75; transition: border-color 0.15s, box-shadow 0.15s;
+}
+.script-input::placeholder { color: var(--faint); }
+.script-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--ink-rgb), 0.08); }
+.script-meta { display: flex; justify-content: flex-end; margin-top: -4px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.prompter-options { padding: 4px 14px; border-radius: 12px; background: var(--inset); border: 1px solid var(--line); }
+.prompter-options .row { padding: 8px 0; }
+.prompter-options .row:first-child { padding-top: 8px; }
+.prompter-options .row:last-child { padding-bottom: 8px; }
+.prompter-options .slider-row.bare { max-width: 340px; }
+.modal-actions { display: flex; justify-content: flex-end; }
+.btn-primary {
+  border: 0; height: 36px; padding: 0 20px; border-radius: 10px; font-weight: 650; font-size: 13px;
+  background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-sm); transition: filter 0.15s;
+}
+.btn-primary:hover { filter: brightness(1.2); }
 
 /* ───────── settings ───────── */
 
@@ -662,6 +689,47 @@ label.foot-item { cursor: pointer; }
   content: ""; position: absolute; width: 18px; height: 1.5px; background: currentColor; transform: rotate(-45deg); border-radius: 1px;
 }
 .recbar.paused .rec-time { color: var(--amber); }
+
+/* ───────── prompter (excluded from capture) ───────── */
+
+.prompter { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--grain), var(--surface); color: var(--text); border: 1px solid var(--line-2); overflow: hidden; }
+.prompter-bar {
+  height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px 0 12px;
+  border-bottom: 1px dashed var(--line-2); -webkit-app-region: drag; user-select: none;
+}
+.prompter-title { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 650; color: var(--muted); white-space: nowrap; }
+.prompter-title i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.prompter-tools { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
+.prompter-tools button {
+  height: 24px; min-width: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted);
+  font-size: 12px; font-weight: 650; display: grid; place-items: center; transition: background 0.15s, color 0.15s;
+}
+.prompter-tools button:hover { background: rgba(var(--ink-rgb), 0.07); color: var(--text); }
+.prompter-tools svg { width: 13px; height: 13px; }
+.prompter-tools .prompter-play { background: var(--accent); color: var(--on-accent); margin-left: 4px; }
+.prompter-tools .prompter-play:hover { background: var(--accent); color: var(--on-accent); filter: brightness(1.25); }
+.prompter-tools .prompter-close:hover { background: var(--red); color: white; }
+.prompter-sep { width: 1px; height: 14px; background: var(--line-2); margin: 0 4px; }
+.prompter-speed { min-width: 22px; text-align: center; font-size: 11.5px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.prompter-body { position: relative; flex: 1; min-height: 0; }
+.prompter-body > * { font-size: inherit; }
+.prompter-scroll { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: 0 22px; }
+.prompter-scroll::-webkit-scrollbar { display: none; }
+/* The lead spacer puts the first line on the reading line; the end spacer lets the last line reach it.
+   Heights (not padding) so the percentages refer to the window height. */
+.prompter-lead { height: calc(var(--read-line) - 0.75em); }
+.prompter-text { white-space: pre-wrap; word-break: break-word; line-height: 1.5; font-weight: 600; letter-spacing: 0.01em; }
+.prompter-end { height: 75%; padding-top: 0.6em; text-align: center; font-size: 13px; color: var(--faint); }
+/* A soft band behind the line being read, with a small vermilion marker on the left. */
+.prompter-line { position: absolute; left: 0; right: 0; top: calc(var(--read-line) - 0.75em); height: 1.5em; background: rgba(var(--ochre-rgb), 0.09); pointer-events: none; }
+.prompter-line::before {
+  content: ""; position: absolute; left: 0; top: calc(50% - 7px); border: 7px solid transparent; border-left: 9px solid var(--red);
+}
+.prompter-status:empty { display: none; }
+.prompter-status {
+  position: absolute; right: 10px; bottom: 8px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; color: var(--muted);
+  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); pointer-events: none;
+}
 
 /* ───────── cursor overlay ───────── */
 

@@ -74,3 +74,6 @@ export const IconText = (props: IconProps) => (
 export const IconChip = (props: IconProps) => (
   <svg {...base(props)}><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3M10 10h4v4h-4z" /></svg>
 )
+export const IconScript = (props: IconProps) => (
+  <svg {...base(props)}><path d="M7 4h10a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" /><path d="M9 8h6M9 12h6M9 16h3" /></svg>
+)

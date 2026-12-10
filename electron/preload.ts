@@ -36,6 +36,8 @@ const api: LightRecBridge = {
   backToSetup: (): Promise<void> => ipcRenderer.invoke('nav:setup'),
   openSettings: (): Promise<void> => ipcRenderer.invoke('nav:settings'),
   redetectMachine: (): Promise<void> => ipcRenderer.invoke('machine:detect'),
+  togglePrompter: (): Promise<void> => ipcRenderer.invoke('prompter:toggle'),
+  hidePrompter: (): Promise<void> => ipcRenderer.invoke('prompter:hide'),
   windowControl: (action: 'minimize' | 'maximize' | 'close'): Promise<void> => ipcRenderer.invoke('window:control', action),
   onState: (cb: (state: AppState) => void): (() => void) => listen('state', cb),
   onTick: (cb: (elapsedMs: number) => void): (() => void) => listen('rec:tick', cb),

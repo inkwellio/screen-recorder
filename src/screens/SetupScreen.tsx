@@ -3,8 +3,9 @@ import type { AppState, CaptureMode, DisplayInfo, DraftConfig, FpsSetting, PipPo
 import { HDR_NOTE, resolveFps } from '../../shared/types'
 import { autoQuality } from '../../shared/quality'
 import { Banner, Keys, Segmented, Slider, Toggle } from '../components/chrome'
-import { IconAudio, IconCamera, IconMic, IconMonitor, IconMouse, IconRegion, IconSpeaker, IconText, IconWindow } from '../components/icons'
+import { IconAudio, IconCamera, IconMic, IconMonitor, IconMouse, IconRegion, IconScript, IconSpeaker, IconText, IconWindow } from '../components/icons'
 import { captureLabel } from '../lib/format'
+import { PrompterEditor, scriptLength } from '../components/PrompterEditor'
 
 const corners: Array<{ id: PipPosition; label: string }> = [
   { id: 'tl', label: '左上' },
@@ -24,6 +25,9 @@ export function SetupScreen({ state }: { state: AppState }) {
   const systemName = deviceName(state.devices.system, state.settings.systemDeviceId, '默认输出设备')
   const cameraName = deviceName(state.devices.camera, state.settings.cameraDeviceId, '未检测到摄像头')
   const [picker, setPicker] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const prompter = state.settings.prompter
+  const words = scriptLength(prompter.text)
   const busy = state.recording.status === 'recording' || state.recording.status === 'countdown' || state.recording.status === 'finalizing'
   const mode: CaptureMode = draft.mode
   const display = activeDisplay(draft, state.displays)
@@ -243,6 +247,22 @@ export function SetupScreen({ state }: { state: AppState }) {
       </div>
 
       <footer className="setup-foot">
+        <div className="prompter-entry">
+          <button type="button" className="chip-btn script-btn" onClick={() => setEditing(true)} title="编辑解说词">
+            <IconScript /> 提词器
+            <em>{words ? `${words} 字` : '未填写'}</em>
+          </button>
+          {words > 0 && (
+            <label className="foot-item" title="录制时在屏幕上方显示解说词，不会被录进视频">
+              <span>录制时显示</span>
+              <Toggle
+                label="录制时显示提词器"
+                on={prompter.enabled}
+                onChange={(enabled) => void window.lightrec.updateSettings({ prompter: { ...prompter, enabled } })}
+              />
+            </label>
+          )}
+        </div>
         <div className="shortcut-hint">
           <span><Keys accel={state.settings.hotkeys.toggle} /> 开始 / 暂停</span>
           <span><Keys accel={state.settings.hotkeys.stop} /> 停止</span>
@@ -256,6 +276,7 @@ export function SetupScreen({ state }: { state: AppState }) {
           {busy ? '停止录制' : '开始录制'}
         </button>
       </footer>
+      {editing && <PrompterEditor prompter={prompter} captureExclusion={state.captureExclusion} onClose={() => setEditing(false)} />}
       {picker && (
         <WindowPicker
           selected={draft.windowId}

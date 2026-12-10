@@ -62,12 +62,37 @@ export interface Hotkeys {
   region: string
 }
 
+/** Teleprompter shown during recording; its window is excluded from capture. */
+export interface PrompterSettings {
+  text: string
+  /** Show the prompter window while recording (when there is text). */
+  enabled: boolean
+  /** Font size in px. */
+  fontSize: number
+  /** Auto-scroll speed 0–100; 0 means scroll by hand only. */
+  speed: number
+  /** Last window position and size in DIP, or null for the default spot above the recording. */
+  bounds: { x: number; y: number; width: number; height: number } | null
+}
+
+export const PROMPTER_FONT = { min: 20, max: 72 }
+
+export function defaultPrompter(): PrompterSettings {
+  return { text: '', enabled: true, fontSize: 34, speed: 30, bounds: null }
+}
+
+/** Auto-scroll speed in px per second for a 0–100 setting, scaled with the font so lines pass at a similar pace. */
+export function prompterPxPerSecond(speed: number, fontSize: number): number {
+  return (Math.max(0, Math.min(100, speed)) / 100) * fontSize * 3
+}
+
 export interface Settings {
   hotkeys: Hotkeys
   saveDir: string
   systemDeviceId: string
   micDeviceId: string
   cameraDeviceId: string
+  prompter: PrompterSettings
 }
 
 export interface DraftConfig {
@@ -101,6 +126,8 @@ export interface RecordingPublic {
   micEnabled: boolean
   cameraEnabled: boolean
   paused: boolean
+  /** The prompter window is currently on screen. */
+  prompterVisible?: boolean
 }
 
 export interface RecordingResult {
@@ -154,6 +181,11 @@ export interface AppState {
   machineDetecting: boolean
   /** True until the first device listing after startup finishes. */
   devicesLoading: boolean
+  /**
+   * Windows can hide our overlay windows from screen capture (Windows 10 2004+).
+   * Without it the prompter and recording bar would end up in the video.
+   */
+  captureExclusion: boolean
 }
 
 export interface CursorEvent {
