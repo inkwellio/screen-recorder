@@ -41,6 +41,25 @@ export class ByteQueue {
     return out
   }
 
+  /** Copies up to `n` bytes (whole 4-byte frames only) into `target`; returns bytes copied. */
+  readInto(target: Buffer, n: number): number {
+    const want = Math.min(n, this.size - (this.size % 4))
+    let filled = 0
+    while (filled < want) {
+      const front = this.chunks[0]
+      const take = Math.min(front.length - this.head, want - filled)
+      front.copy(target, filled, this.head, this.head + take)
+      this.head += take
+      filled += take
+      this.size -= take
+      if (this.head >= front.length) {
+        this.chunks.shift()
+        this.head = 0
+      }
+    }
+    return filled
+  }
+
   readStereo(): [number, number] {
     const sample = this.read(4)
     if (!sample) return [0, 0]
@@ -114,27 +133,13 @@ export async function startAudioPump(options: {
     let need = should - writtenFrames
     if (need <= 0) return
     if (need > 4800) need = 4800
-    const frameBytes = channels === 4 ? 8 : 4
-    const out = Buffer.alloc(need * frameBytes)
-    for (let i = 0; i < need; i += 1) {
-      const left = wantSystem ? sysQ.readStereo() : [0, 0]
-      const right = wantMic ? micQ.readStereo() : [0, 0]
-      const offset = i * frameBytes
-      if (channels === 4) {
-        out.writeInt16LE(left[0], offset)
-        out.writeInt16LE(left[1], offset + 2)
-        out.writeInt16LE(right[0], offset + 4)
-        out.writeInt16LE(right[1], offset + 6)
-      } else if (wantSystem) {
-        out.writeInt16LE(left[0], offset)
-        out.writeInt16LE(left[1], offset + 2)
-      } else {
-        out.writeInt16LE(right[0], offset)
-        out.writeInt16LE(right[1], offset + 2)
-      }
-    }
+    // Missing samples stay zero (silence) when a source falls behind.
+    const sys = wantSystem ? Buffer.alloc(need * 4) : null
+    const mic = wantMic ? Buffer.alloc(need * 4) : null
+    if (sys) sysQ.readInto(sys, sys.length)
+    if (mic) micQ.readInto(mic, mic.length)
     writtenFrames += need
-    enqueue(out)
+    enqueue(interleave(sys, mic, need))
   }
 
   const begin = () => {
@@ -235,32 +240,19 @@ function stripPrefix(id: string): string {
   return id.startsWith('dshow:') ? 'default' : id
 }
 
-export function writeInterleaved(options: {
-  frames: number
-  channels: 2 | 4
-  readSystem: () => [number, number]
-  readMic: () => [number, number]
-  wantSystem: boolean
-  wantMic: boolean
-}): Buffer {
-  const frameBytes = options.channels === 4 ? 8 : 4
-  const out = Buffer.alloc(options.frames * frameBytes)
-  for (let i = 0; i < options.frames; i += 1) {
-    const left = options.wantSystem ? options.readSystem() : [0, 0]
-    const right = options.wantMic ? options.readMic() : [0, 0]
-    const offset = i * frameBytes
-    if (options.channels === 4) {
-      out.writeInt16LE(left[0], offset)
-      out.writeInt16LE(left[1], offset + 2)
-      out.writeInt16LE(right[0], offset + 4)
-      out.writeInt16LE(right[1], offset + 6)
-    } else if (options.wantSystem) {
-      out.writeInt16LE(left[0], offset)
-      out.writeInt16LE(left[1], offset + 2)
-    } else {
-      out.writeInt16LE(right[0], offset)
-      out.writeInt16LE(right[1], offset + 2)
-    }
+/**
+ * Builds the PCM block ffmpeg reads. A single stereo source passes through
+ * unchanged; two sources become 4 channels per frame (system L/R, mic L/R).
+ */
+export function interleave(sys: Buffer | null, mic: Buffer | null, frames: number): Buffer {
+  if (!sys || !mic) return sys ?? mic ?? Buffer.alloc(frames * 4)
+  // One s16 stereo frame is exactly 32 bits, so whole frames move as int32 words.
+  const left = new Int32Array(new Uint8Array(sys.subarray(0, frames * 4)).buffer)
+  const right = new Int32Array(new Uint8Array(mic.subarray(0, frames * 4)).buffer)
+  const out = new Int32Array(frames * 2)
+  for (let i = 0; i < frames; i += 1) {
+    out[i * 2] = left[i]
+    out[i * 2 + 1] = right[i]
   }
-  return out
+  return Buffer.from(out.buffer)
 }

@@ -14,14 +14,30 @@ export function parseDshowList(text: string): { video: string[]; audio: string[]
   const audio: string[] = []
   let section: 'video' | 'audio' | null = null
   for (const line of text.split(/\r?\n/)) {
-    if (/video devices/i.test(line)) section = 'video'
-    else if (/audio devices/i.test(line)) section = 'audio'
-    else if (section && !/alternative name/i.test(line)) {
-      const match = line.match(/"([^"]+)"/)
-      if (match) {
-        if (section === 'video') video.push(match[1])
-        else audio.push(match[1])
-      }
+    if (/DirectShow video devices/i.test(line)) {
+      section = 'video'
+      continue
+    }
+    if (/DirectShow audio devices/i.test(line)) {
+      section = 'audio'
+      continue
+    }
+    if (/Could not enumerate/i.test(line)) {
+      section = null
+      continue
+    }
+    if (/alternative name/i.test(line)) continue
+    const match = line.match(/"([^"]+)"(?:\s+\(([^)]+)\))?\s*$/)
+    if (!match) continue
+    const name = match[1]
+    const tag = match[2]
+    if (tag) {
+      if (/\bvideo\b/i.test(tag)) video.push(name)
+      if (/\baudio\b/i.test(tag)) audio.push(name)
+    } else if (section === 'video') {
+      video.push(name)
+    } else if (section === 'audio') {
+      audio.push(name)
     }
   }
   return { video, audio }

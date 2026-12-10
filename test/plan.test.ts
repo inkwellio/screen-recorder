@@ -109,6 +109,22 @@ DirectShow audio devices
 `)
     assert.deepEqual(dshow.video, ['Integrated Camera'])
     assert.deepEqual(dshow.audio, ['Microphone (Shure MV7 USB)', 'Stereo Mix (Realtek)'])
+    const modernNoCam = parseDshowList(`
+[dshow @ 000001f006ce02c0] Could not enumerate video devices (or none found).
+[dshow @ 000001f006ce02c0] "插孔麦克风 (Realtek(R) Audio)" (audio)
+[dshow @ 000001f006ce02c0]   Alternative name "@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\\wave_{2CF047DB-599B-428E-89E5-6B6EC07FB946}"
+`)
+    assert.deepEqual(modernNoCam.video, [])
+    assert.deepEqual(modernNoCam.audio, ['插孔麦克风 (Realtek(R) Audio)'])
+
+    const modernMixed = parseDshowList(`
+[dshow @ 000001f006ce02c0] "Integrated Camera" (video)
+[dshow @ 000001f006ce02c0]   Alternative name "@device_pnp_camera"
+[dshow @ 000001f006ce02c0] "插孔麦克风 (Realtek(R) Audio)" (audio)
+[dshow @ 000001f006ce02c0] "Virtual Device" (none)
+`)
+    assert.deepEqual(modernMixed.video, ['Integrated Camera'])
+    assert.deepEqual(modernMixed.audio, ['插孔麦克风 (Realtek(R) Audio)'])
     const wasapi = parseWasapiList('noise [{"id":"{1}","name":"扬声器","flow":"render","default":true},{"id":"{2}","name":"麦克风","flow":"capture"}]')
     assert.equal(wasapi.system[0].name, '扬声器')
     assert.equal(wasapi.mic[0].kind, 'mic')

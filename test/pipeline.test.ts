@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { resolveFfmpeg, resolveFfprobe } from '../electron/binaries'
+import { startExport } from '../electron/export'
 import { probeMedia } from '../electron/media-info'
 import { buildExportArgs, buildRecordArgs, type RecordRequest } from '../electron/plan'
 
@@ -92,5 +93,21 @@ describe('ffmpeg pipeline', () => {
     const sourceInfo = await probeMedia(ffprobe, source)
     assert.equal(sourceInfo.colorRange, 'pc')
     assert.equal(sourceInfo.colorSpace, 'bt709')
+  })
+
+  it('reports a cancelled export as cancelled and removes the partial file', async () => {
+    const master = path.join(outDir, 'long.mp4')
+    const long = { ...base(master, false), video: { type: 'lavfi' as const, spec: 'testsrc2=size=1280x720:rate=30' }, pip: null }
+    const recorded = await run(withDuration(buildRecordArgs(long), 20))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    const output = path.join(outDir, 'cancelled.mp4')
+    const job = startExport({
+      ffmpeg, input: master, output, preset: 'source', hasAudio: true, durationSec: 20,
+      onProgress: () => undefined, log: () => undefined,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await job.cancel()
+    assert.deepEqual(await job.done, { status: 'cancelled' })
+    assert.ok(!fs.existsSync(output))
   })
 })
