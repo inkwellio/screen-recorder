@@ -1,5 +1,6 @@
 import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, screen, shell } from 'electron'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import type { AttemptInput } from './attempts'
 import { backendLabel, buildAttempts, preferBackend } from './attempts'
@@ -17,6 +18,7 @@ import { debouncedSaver, ensureDir, loadPersisted, savePersisted } from './store
 import {
   closeWindow,
   createBarWindow,
+  createPrompterWindow,
   createCountdownWindow,
   createCursorWindow,
   createMainWindow as buildMainWindow,
@@ -69,6 +71,13 @@ let regionWindow: BrowserWindow | null = null
 let countdownWindow: BrowserWindow | null = null
 let barWindow: BrowserWindow | null = null
 let cursorWindow: BrowserWindow | null = null
+let prompterWindow: BrowserWindow | null = null
+
+/**
+ * WDA_EXCLUDEFROMCAPTURE (Windows 10 2004, build 19041) hides content-protected windows from
+ * both ddagrab and gdigrab. Older Windows draws them as black boxes instead.
+ */
+const captureExclusion = process.platform === 'win32' && Number(os.release().split('.')[2] ?? 0) >= 19041
 let pendingStart = false
 let regionConfirmed = false
 let encode: LiveEncode | null = null
@@ -110,7 +119,7 @@ function log(line: string): void {
 
 function broadcast(): void {
   const snapshot = structuredClone(state)
-  for (const win of [mainWindow, barWindow]) {
+  for (const win of [mainWindow, barWindow, prompterWindow]) {
     if (win && !win.isDestroyed()) win.webContents.send('state', snapshot)
   }
 }
@@ -539,7 +548,7 @@ async function startSegment(): Promise<void> {
       const req = attempt.request
       log(`recording ${attempt.backend}${req.pip?.mode ? ` camera=${req.pip.mode.width}x${req.pip.mode.height}` : ''}${req.video.mode ? ` camera=${req.video.mode.width}x${req.video.mode.height}` : ''}`)
       const notes = [...attempt.notes]
-      if (process.platform === 'win32' && attempt.backend.startsWith('gdigrab')) {
+      if (process.platform === 'win32' && attempt.backend.startsWith('gdigrab') && !captureExclusion) {
         notes.push('正在使用 GDI 采集。录制条可能被拍进画面；ddagrab（Desktop Duplication）才会排除已设置内容保护的窗口。')
       }
       if (display?.hdr && !cameraOnly) notes.push(HDR_NOTE)
@@ -646,6 +655,56 @@ function closeCountdown(): void {
   countdownWindow = closeWindow(countdownWindow)
 }
 
+function hasPrompterText(): boolean {
+  return state.settings.prompter.text.trim().length > 0
+}
+
+/** Saved prompter bounds if they are still on a connected display, else a strip above the recording. */
+function prompterBounds(): { x: number; y: number; width: number; height: number } {
+  const saved = state.settings.prompter.bounds
+  if (saved) {
+    const visible = screen.getAllDisplays().some((display) => {
+      const area = display.workArea
+      return saved.x < area.x + area.width - 40 && saved.x + saved.width > area.x + 40 && saved.y >= area.y - 10 && saved.y < area.y + area.height - 40
+    })
+    if (visible) return saved
+  }
+  const area = screen.getDisplayMatching(activeDisplay()?.bounds ?? virtualBounds()).workArea
+  const width = Math.min(760, Math.round(area.width * 0.5))
+  const height = 230
+  return { x: Math.round(area.x + (area.width - width) / 2), y: area.y + 48, width, height }
+}
+
+function showPrompter(): void {
+  if (!state.settings.prompter.enabled || !hasPrompterText()) return
+  if (prompterWindow && !prompterWindow.isDestroyed()) {
+    prompterWindow.showInactive()
+  } else {
+    prompterWindow = createPrompterWindow(prompterBounds())
+    const remember = () => {
+      if (!prompterWindow || prompterWindow.isDestroyed()) return
+      state.settings.prompter = { ...state.settings.prompter, bounds: prompterWindow.getBounds() }
+      persist()
+    }
+    prompterWindow.on('moved', remember)
+    prompterWindow.on('resized', remember)
+    prompterWindow.on('closed', () => {
+      prompterWindow = null
+    })
+  }
+  state.recording.prompterVisible = true
+}
+
+function hidePrompter(): void {
+  if (prompterWindow && !prompterWindow.isDestroyed()) prompterWindow.hide()
+  state.recording.prompterVisible = false
+}
+
+function closePrompter(): void {
+  prompterWindow = closeWindow(prompterWindow)
+  state.recording.prompterVisible = false
+}
+
 function showBar(): void {
   barWindow = createBarWindow(activeDisplay()?.bounds ?? virtualBounds())
 }
@@ -742,6 +801,11 @@ async function beginRecording(): Promise<void> {
   broadcast()
   mainWindow?.minimize()
   showCountdown()
+  // Shown during the countdown so the first line can be read before recording starts.
+  showPrompter()
+  if (state.settings.prompter.enabled && hasPrompterText() && !captureExclusion) {
+    addWarnings(['当前系统不支持从录像中排除窗口，提词器会被录进画面。可以把它放到录制区域之外，或从录制条隐藏'])
+  }
 }
 
 async function finishCountdown(): Promise<void> {
@@ -775,8 +839,9 @@ async function finishCountdown(): Promise<void> {
     await startSegment()
     showBar()
     showCursor()
-    // Keep the floating bar above the cursor overlay.
+    // Keep the floating bar and the prompter above the cursor overlay.
     if (barWindow && !barWindow.isDestroyed()) barWindow.moveTop()
+    if (prompterWindow && !prompterWindow.isDestroyed() && prompterWindow.isVisible()) prompterWindow.moveTop()
     startTicks()
     broadcast()
   } catch (error) {
@@ -784,6 +849,7 @@ async function finishCountdown(): Promise<void> {
     stopPump()
     closeBar()
     closeCursor()
+    closePrompter()
     if (session && !session.segments.length) removeDir(session.dir, log)
     session = null
     sessionLocked = false
@@ -798,6 +864,7 @@ async function finishCountdown(): Promise<void> {
 async function cancelCountdown(): Promise<void> {
   if (state.recording.status !== 'countdown') return
   closeCountdown()
+  closePrompter()
   state.recording.status = 'idle'
   mainWindow?.restore()
   mainWindow?.show()
@@ -857,6 +924,7 @@ async function stopRecording(): Promise<void> {
   stopPump()
   closeCursor()
   closeBar()
+  closePrompter()
   const current = session
   session = null
   sessionLocked = false
@@ -922,6 +990,7 @@ function registerIpc(): void {
       ...state.settings,
       ...patch,
       hotkeys: { ...state.settings.hotkeys, ...patch.hotkeys },
+      prompter: { ...state.settings.prompter, ...patch.prompter },
     }
     if (patch.saveDir) {
       try {
@@ -1117,6 +1186,17 @@ function registerIpc(): void {
     state.error = null
     broadcast()
   })
+  ipcMain.handle('prompter:toggle', () => {
+    const busy = state.recording.status === 'countdown' || state.recording.status === 'recording' || state.recording.status === 'paused'
+    if (!busy) return
+    if (state.recording.prompterVisible) hidePrompter()
+    else showPrompter()
+    broadcast()
+  })
+  ipcMain.handle('prompter:hide', () => {
+    hidePrompter()
+    broadcast()
+  })
   ipcMain.handle('machine:detect', async () => {
     await ensureMachine(true)
   })
@@ -1204,6 +1284,7 @@ async function boot(): Promise<void> {
     machine: persisted.machine ?? null,
     machineDetecting: false,
     devicesLoading: true,
+    captureExclusion,
   }
   try {
     ensureDir(state.settings.saveDir)

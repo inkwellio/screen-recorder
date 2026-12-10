@@ -83,7 +83,7 @@ export function createCountdownWindow(bounds: Bounds): BrowserWindow {
 }
 
 export function createBarWindow(display: Bounds): BrowserWindow {
-  const width = 520
+  const width = 560
   const height = 96
   const win = overlay('bar', 'LightRec-bar', {
     width,
@@ -100,6 +100,35 @@ export function createBarWindow(display: Bounds): BrowserWindow {
 export function createCursorWindow(bounds: Bounds): BrowserWindow {
   const win = overlay('cursor', 'LightRec-cursor', { ...bounds, focusable: false }, false)
   win.setIgnoreMouseEvents(true, { forward: true })
+  return win
+}
+
+/**
+ * Teleprompter: an opaque window (transparent windows cannot be resized on Windows),
+ * content-protected so it never shows up in the recording, and non-focusable so
+ * clicking it does not pull focus away from the app being recorded.
+ */
+export function createPrompterWindow(bounds: Bounds): BrowserWindow {
+  const win = new BrowserWindow({
+    ...bounds,
+    minWidth: 360,
+    minHeight: 150,
+    frame: false,
+    backgroundColor: '#fcfaf6',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: true,
+    movable: true,
+    focusable: false,
+    hasShadow: true,
+    show: false,
+    title: 'LightRec-prompter',
+    webPreferences: prefs(),
+  })
+  protect(win)
+  win.setAlwaysOnTop(true, 'screen-saver')
+  load(win, 'prompter')
+  win.once('ready-to-show', () => win.showInactive())
   return win
 }
 
