@@ -5,9 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { resolveFfmpeg, resolveFfprobe } from '../electron/binaries'
+import { remuxPreview } from '../electron/engine'
 import { startExport } from '../electron/export'
 import { probeMedia } from '../electron/media-info'
-import { buildExportArgs, buildRecordArgs, type RecordRequest } from '../electron/plan'
+import { buildExportArgs, buildRecordArgs, type EncoderKind, type RecordRequest } from '../electron/plan'
 
 const ffmpeg = resolveFfmpeg()
 const ffprobe = resolveFfprobe()
@@ -109,5 +110,68 @@ describe('ffmpeg pipeline', () => {
     await job.cancel()
     assert.deepEqual(await job.done, { status: 'cancelled' })
     assert.ok(!fs.existsSync(output))
+  })
+  it('records 4:4:4 and keeps it only in the near-lossless export', async () => {
+    const master = path.join(outDir, 'master444.mp4')
+    const req = { ...base(master, false), pip: null, chroma444: true }
+    const recorded = await run(withDuration(buildRecordArgs(req), 0.5))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    assert.match((await probeMedia(ffprobe, master)).pixFmt ?? '', /444/)
+
+    const source = path.join(outDir, 'source444.mp4')
+    const sourceRun = await run(buildExportArgs({ input: master, output: source, preset: 'source', hasAudio: true, chroma444: true }))
+    assert.equal(sourceRun.code, 0, sourceRun.stderr.slice(-1500))
+    assert.match((await probeMedia(ffprobe, source)).pixFmt ?? '', /444/)
+
+    const high = path.join(outDir, 'high444.mp4')
+    const highRun = await run(buildExportArgs({ input: master, output: high, preset: 'high', hasAudio: true, chroma444: true }))
+    assert.equal(highRun.code, 0, highRun.stderr.slice(-1500))
+    assert.match((await probeMedia(ffprobe, high)).pixFmt ?? '', /420/)
+  })
+
+  it('records at 120 fps and resamples to 60 fps for the YouTube export', async () => {
+    const master = path.join(outDir, 'master120.mp4')
+    const req = { ...base(master, false), fps: 120, video: { type: 'lavfi' as const, spec: 'testsrc2=size=640x360:rate=120' }, pip: null }
+    const recorded = await run(withDuration(buildRecordArgs(req), 0.5))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    assert.equal((await probeMedia(ffprobe, master)).fps, 120)
+
+    const high = path.join(outDir, 'high60.mp4')
+    const highRun = await run(buildExportArgs({ input: master, output: high, preset: 'high', hasAudio: true, fps: 120 }))
+    assert.equal(highRun.code, 0, highRun.stderr.slice(-1500))
+    assert.equal((await probeMedia(ffprobe, high)).fps, 60)
+  })
+
+  it('records fragmented HEVC segments that concat and export (skipped without an HEVC hardware encoder)', async (t) => {
+    let encoder: EncoderKind | null = null
+    for (const candidate of ['hevc_nvenc', 'hevc_qsv', 'hevc_amf'] as EncoderKind[]) {
+      const probe = path.join(outDir, `probe-${candidate}.mp4`)
+      const tried = await run(withDuration(buildRecordArgs({ ...base(probe, true), pip: null, encoder: candidate }), 0.3))
+      if (tried.code === 0 && fs.existsSync(probe) && fs.statSync(probe).size > 1000) {
+        encoder = candidate
+        break
+      }
+    }
+    if (!encoder) {
+      t.skip('no HEVC hardware encoder on this machine')
+      return
+    }
+    const segments: string[] = []
+    for (const index of [0, 1]) {
+      const seg = path.join(outDir, `hevc-seg-${index}.mp4`)
+      const recorded = await run(withDuration(buildRecordArgs({ ...base(seg, true), pip: null, encoder }), 0.6))
+      assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+      segments.push(seg)
+    }
+    const preview = path.join(outDir, 'hevc-preview.mp4')
+    await remuxPreview(ffmpeg, segments, preview)
+    const info = await probeMedia(ffprobe, preview)
+    assert.equal(info.videoCodec, 'hevc')
+    assert.ok(info.durationSec > 0.9, `duration ${info.durationSec}`)
+
+    const high = path.join(outDir, 'hevc-high.mp4')
+    const highRun = await run(buildExportArgs({ input: preview, output: high, preset: 'high', hasAudio: true }))
+    assert.equal(highRun.code, 0, highRun.stderr.slice(-1500))
+    assert.equal((await probeMedia(ffprobe, high)).videoCodec, 'h264')
   })
 })

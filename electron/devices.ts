@@ -1,5 +1,6 @@
 import fs from 'fs'
 import type { DeviceInfo } from '../shared/types'
+import type { CameraMode } from './plan'
 import { runCommand } from './proc'
 
 export interface DeviceCatalog {
@@ -135,4 +136,54 @@ export async function listDevices(options: {
     /* pulse missing */
   }
   return catalog
+}
+
+/**
+ * Parses `ffmpeg -f dshow -list_options true -i video=<name>` output. Each line
+ * describes one format, e.g.
+ *   vcodec=mjpeg  min s=1920x1080 fps=5 max s=1920x1080 fps=30
+ *   pixel_format=yuyv422  color_range=tv ... min s=640x480 fps=5 max s=640x480 fps=30.0003
+ */
+export function parseDshowOptions(text: string): CameraMode[] {
+  const modes: CameraMode[] = []
+  const seen = new Set<string>()
+  for (const line of text.split(/\r?\n/)) {
+    const kind = /\b(vcodec|pixel_format)=(\S+)/.exec(line)
+    const max = /max s=(\d+)x(\d+) fps=([\d.]+)/.exec(line)
+    if (!kind || !max) continue
+    const mode: CameraMode = {
+      width: Number(max[1]),
+      height: Number(max[2]),
+      fps: max[3],
+      ...(kind[1] === 'vcodec' ? { vcodec: kind[2] } : { pixelFormat: kind[2] }),
+    }
+    const key = `${mode.width}x${mode.height}@${mode.fps}/${mode.vcodec ?? mode.pixelFormat}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    modes.push(mode)
+  }
+  return modes
+}
+
+/**
+ * Picks the largest mode that still reaches `wantFps` (within half a frame).
+ * If no mode is that fast, the fastest one wins and size breaks ties.
+ * Uncompressed formats beat MJPEG at equal size and speed.
+ */
+export function pickCameraMode(modes: CameraMode[], options: { wantFps: number; maxPixels?: number }): CameraMode | null {
+  const fits = modes.filter((mode) => !options.maxPixels || mode.width * mode.height <= options.maxPixels)
+  if (!fits.length) return null
+  const area = (mode: CameraMode) => mode.width * mode.height
+  const fps = (mode: CameraMode) => Number(mode.fps)
+  const raw = (mode: CameraMode) => (mode.pixelFormat ? 1 : 0)
+  const fast = fits.filter((mode) => fps(mode) >= options.wantFps - 0.5)
+  if (fast.length) {
+    return [...fast].sort((a, b) => area(b) - area(a) || raw(b) - raw(a) || fps(b) - fps(a))[0]
+  }
+  return [...fits].sort((a, b) => fps(b) - fps(a) || area(b) - area(a) || raw(b) - raw(a))[0]
+}
+
+export async function probeCameraModes(ffmpeg: string, deviceName: string): Promise<CameraMode[]> {
+  const result = await runCommand(ffmpeg, ['-hide_banner', '-f', 'dshow', '-list_options', 'true', '-i', `video=${deviceName}`], 10000)
+  return parseDshowOptions(`${result.stdout}\n${result.stderr}`)
 }

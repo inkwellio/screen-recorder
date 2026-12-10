@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import type { MachineProfile } from '../shared/quality'
 import { DEFAULT_HOTKEYS, defaultDraft, type DraftConfig, type Settings } from '../shared/types'
 
 export interface Persisted {
@@ -7,6 +8,8 @@ export interface Persisted {
   draft: DraftConfig
   /** Capture backend + encoder that last started successfully, tried first next time. */
   lastBackend?: string | null
+  /** Cached hardware detection; redone when its fingerprint no longer matches. */
+  machine?: MachineProfile | null
 }
 
 export function defaultSaveDir(platform: string, videosDir: string): string {
@@ -25,6 +28,7 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
     },
     draft: defaultDraft(),
     lastBackend: null,
+    machine: null,
   }
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Persisted>
@@ -36,6 +40,7 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
       },
       draft: { ...base.draft, ...raw.draft },
       lastBackend: typeof raw.lastBackend === 'string' ? raw.lastBackend : null,
+      machine: raw.machine && typeof raw.machine === 'object' && typeof raw.machine.fingerprint === 'string' ? raw.machine : null,
     }
   } catch {
     return base
