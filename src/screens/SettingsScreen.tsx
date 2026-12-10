@@ -115,6 +115,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
               label="系统声音（输出设备）"
               value={state.settings.systemDeviceId}
               devices={state.devices.system}
+              loading={state.devicesLoading}
               icon={<IconSpeaker />}
               onChange={(systemDeviceId) => void window.lightrec.updateSettings({ systemDeviceId })}
             />
@@ -122,6 +123,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
               label="麦克风（输入设备）"
               value={state.settings.micDeviceId}
               devices={state.devices.mic}
+              loading={state.devicesLoading}
               icon={<IconMic />}
               onChange={(micDeviceId) => void window.lightrec.updateSettings({ micDeviceId })}
             />
@@ -141,6 +143,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
               label="视频输入设备"
               value={state.settings.cameraDeviceId}
               devices={state.devices.camera}
+              loading={state.devicesLoading}
               icon={<IconCamera />}
               onChange={(cameraDeviceId) => void window.lightrec.updateSettings({ cameraDeviceId })}
             />
@@ -193,18 +196,21 @@ function DeviceSelect({
   label,
   value,
   devices,
+  loading,
   icon,
   onChange,
 }: {
   label: string
   value: string
   devices: DeviceInfo[]
+  loading: boolean
   icon: ReactNode
   onChange: (id: string) => void
 }) {
   return (
     <Select
       label={label}
+      emptyText={loading ? '正在读取设备…' : '未检测到设备'}
       value={value}
       icon={icon}
       onChange={onChange}

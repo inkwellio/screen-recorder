@@ -56,6 +56,10 @@ let caps: AttemptInput['caps'] = {
 /** What the ffmpeg build contains; `caps` narrows this to what actually works once detection ran. */
 let compiledCaps: AttemptInput['caps'] = caps
 let machineTask: Promise<MachineProfile | null> | null = null
+/** Resolves once ffmpeg capabilities and device lists are known; started after the window opens. */
+let ready: Promise<void> = Promise.resolve()
+/** Delay after the main window appears before background work that competes for the CPU. */
+const IDLE_DELAY_MS = 2000
 let catalog: DeviceCatalog = { system: [], mic: [], camera: [], dshowAudio: [] }
 let state: AppState
 let storeFile = ''
@@ -162,6 +166,7 @@ async function currentGpuName(): Promise<string> {
 function ensureMachine(force = false): Promise<MachineProfile | null> {
   if (machineTask && !force) return machineTask
   machineTask = (async () => {
+    await ready
     const gpuName = await currentGpuName()
     const cached = state.machine
     if (!force && cached && cached.fingerprint === machineFingerprint(gpuName, ffmpegBin)) {
@@ -704,6 +709,8 @@ async function onRegionHotkey(): Promise<void> {
 }
 
 async function beginRecording(): Promise<void> {
+  // A hotkey pressed right after launch must not record before capture backends are known.
+  await ready
   if (state.recording.status !== 'idle') return
   state.error = null
   if (!state.draft.cameraOnly && state.draft.mode === 'region' && !state.draft.region) {
@@ -929,6 +936,7 @@ function registerIpc(): void {
     return state
   })
   ipcMain.handle('devices:refresh', async () => {
+    await ready
     await refreshDevices()
     broadcast()
     return state
@@ -1115,6 +1123,7 @@ function registerIpc(): void {
   ipcMain.handle('nav:settings', async () => {
     state.view = 'settings'
     state.error = null
+    await ready
     await refreshDevices()
     broadcast()
   })
@@ -1126,6 +1135,50 @@ function registerIpc(): void {
       else mainWindow.maximize()
     } else mainWindow.close()
   })
+}
+
+/** Probes what the ffmpeg build supports and lists audio/video devices. Never rejects. */
+async function loadCapabilities(): Promise<void> {
+  try {
+    caps = await probeCaps(ffmpegBin)
+    compiledCaps = { ...caps }
+    log(`ffmpeg=${ffmpegBin} caps=${JSON.stringify(caps)} helper=${helperPath ?? 'none'}`)
+  } catch (error) {
+    log(`ffmpeg 能力探测失败 ${error instanceof Error ? error.message : String(error)}`)
+    state.error = 'ffmpeg 无法运行，暂时不能录制。请重新安装 LightRec。'
+  }
+  try {
+    await refreshDevices()
+  } catch (error) {
+    log(`设备列表读取失败 ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    state.devicesLoading = false
+    log('devices loaded')
+    broadcast()
+  }
+}
+
+/**
+ * Work that saturates the CPU or touches the disk heavily waits until the window has been
+ * on screen for a moment, so it neither slows the first paint nor skews the benchmark.
+ * Recording earlier simply starts detection itself (see chooseQuality).
+ */
+function scheduleIdleWork(): void {
+  let started = false
+  const run = () => {
+    if (started) return
+    started = true
+    log('idle work started')
+    const purged = purgeStaleSessions(sessionsRoot(state.settings.saveDir), { log })
+    if (purged.length) log(`清理了 ${purged.length} 个过期的临时录制目录`)
+    void ensureMachine()
+  }
+  mainWindow?.once('ready-to-show', () => {
+    log('main window ready')
+    setTimeout(run, IDLE_DELAY_MS)
+  })
+  // Fallback in case the window never reports ready (e.g. a renderer crash).
+  setTimeout(run, 15000)
 }
 
 async function boot(): Promise<void> {
@@ -1150,6 +1203,7 @@ async function boot(): Promise<void> {
     platform: process.platform,
     machine: persisted.machine ?? null,
     machineDetecting: false,
+    devicesLoading: true,
   }
   try {
     ensureDir(state.settings.saveDir)
@@ -1158,12 +1212,6 @@ async function boot(): Promise<void> {
     state.warning = '默认的 D:\\Videos\\LightRec 不可用，已改用视频文件夹'
   }
   ensureRegion()
-  const purged = purgeStaleSessions(sessionsRoot(state.settings.saveDir), { log })
-  if (purged.length) log(`清理了 ${purged.length} 个过期的临时录制目录`)
-  caps = await probeCaps(ffmpegBin)
-  compiledCaps = { ...caps }
-  log(`ffmpeg=${ffmpegBin} caps=${JSON.stringify(caps)} helper=${helperPath ?? 'none'}`)
-  await refreshDevices()
   const { session: electronSession } = await import('electron')
   const ses = electronSession.defaultSession
   ses.setPermissionRequestHandler((_wc, permission, callback) => {
@@ -1172,10 +1220,11 @@ async function boot(): Promise<void> {
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'media' || permission === 'display-capture')
   handleMediaProtocol(() => state.result?.previewPath ?? null, log)
   registerIpc()
+  // The window opens first; capability probing and device listing fill in behind it.
   createMainWindow()
   registerHotkeys()
-  // Runs in the background; recording in auto mode waits for it only if it is still going.
-  void ensureMachine()
+  ready = loadCapabilities()
+  scheduleIdleWork()
   app.on('second-instance', () => {
     if (!mainWindow) return
     if (mainWindow.isMinimized()) mainWindow.restore()
