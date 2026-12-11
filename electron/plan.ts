@@ -1,4 +1,4 @@
-import type { DenoiseLevel, PipPosition, PipShape } from '../shared/types'
+import { SHORTS_SIZE, shortsCrop, type DenoiseLevel, type PipPosition, type PipShape, type ShortsOptions } from '../shared/types'
 
 /** H.264 hardware encoders top out at 4096 px per side; the hevc_* kinds cover wider screens. */
 export type EncoderKind = 'libx264' | 'nvenc' | 'qsv' | 'amf' | 'hevc_nvenc' | 'hevc_qsv' | 'hevc_amf'
@@ -476,21 +476,29 @@ export const YOUTUBE_MAX_FPS = 60
 export function buildExportArgs(options: {
   input: string
   output: string
-  preset: 'high' | 'source'
+  preset: 'high' | 'source' | 'shorts'
   hasAudio: boolean
-  /** Frame rate of the master; the YouTube preset caps it at 60. */
+  /** Required for 'shorts': the master's size and how to frame it. */
+  shorts?: { width: number; height: number } & ShortsOptions
+  /** Frame rate of the master; the YouTube presets cap it at 60. */
   fps?: number
   /** The master is 4:4:4; the near-lossless preset keeps it, the YouTube preset converts to 4:2:0. */
   chroma444?: boolean
   /** Denoise only the microphone stream, at this output audio index. */
   micDenoise?: { streamIndex: number; level: DenoiseLevel; noiseFloorDb?: number } | null
 }): string[] {
-  const high = options.preset === 'high'
+  // Shorts is a YouTube upload too: limited range, 4:2:0, at most 60 fps.
+  const high = options.preset === 'high' || options.preset === 'shorts'
   const keep444 = !high && Boolean(options.chroma444)
   const pix = keep444 ? 'yuv444p' : 'yuv420p'
-  const filters = [`scale=in_range=full:out_range=${high ? 'tv' : 'full'}:flags=lanczos`, `format=${pix}`]
-  if (high && (options.fps ?? 0) > YOUTUBE_MAX_FPS) filters.push(`fps=${YOUTUBE_MAX_FPS}`)
-  const vf = filters.join(',')
+  const capFps = high && (options.fps ?? 0) > YOUTUBE_MAX_FPS ? `,fps=${YOUTUBE_MAX_FPS}` : ''
+  let vf: string
+  if (options.preset === 'shorts') {
+    if (!options.shorts) throw new Error('Shorts export needs the master size')
+    vf = shortsFilter(options.shorts) + capFps
+  } else {
+    vf = [`scale=in_range=full:out_range=${high ? 'tv' : 'full'}:flags=lanczos`, `format=${pix}`].join(',') + capFps
+  }
   const args = [
     '-hide_banner', '-y', '-loglevel', 'info', '-progress', 'pipe:1', '-nostats',
     '-i', options.input,
@@ -512,6 +520,27 @@ export function buildExportArgs(options: {
   if (options.hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000')
   args.push('-movflags', '+faststart', options.output)
   return args
+}
+
+/**
+ * 9:16 video filter for a Short at 1080×1920 (limited range, 4:2:0).
+ * crop: a vertical slice at the chosen horizontal position, scaled up.
+ * fit:  the whole frame centred, over a blurred, slightly darkened copy that fills the rest.
+ */
+export function shortsFilter(options: { width: number; height: number } & ShortsOptions): string {
+  const { width: W, height: H } = SHORTS_SIZE
+  const range = 'in_range=full:out_range=tv'
+  if (options.mode === 'crop') {
+    const crop = shortsCrop(options.width, options.height, options.position)
+    return `crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},scale=${W}:${H}:${range}:flags=lanczos,setsar=1,format=yuv420p`
+  }
+  return [
+    `scale=${range}:flags=bilinear,split[bgsrc][fgsrc]`,
+    // The fill is blurred at quarter size and scaled back up: it looks the same and costs a fraction.
+    `[bgsrc]scale=${W / 4}:${H / 4}:force_original_aspect_ratio=increase:flags=bilinear,crop=${W / 4}:${H / 4},boxblur=luma_radius=10:luma_power=2:chroma_radius=5:chroma_power=2,scale=${W}:${H}:flags=bilinear,eq=brightness=-0.06[bg]`,
+    `[fgsrc]scale=${W}:-2:flags=lanczos[fg]`,
+    '[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p',
+  ].join(';')
 }
 
 export function buildConcatArgs(listFile: string, output: string): string[] {
