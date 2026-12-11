@@ -165,3 +165,40 @@ describe('frame rate', () => {
     assert.match(high, /-profile:v high -pix_fmt yuv420p/)
   })
 })
+
+describe('microphone denoise', () => {
+  it('maps levels to filters tuned to the measured noise floor', async () => {
+    const { denoiseFilter } = await import('../electron/plan')
+    assert.equal(denoiseFilter('off', -50), null)
+    assert.match(denoiseFilter('light', -57.6) ?? '', /^highpass=f=80,afftdn=nr=12:nf=-55:tn=1$/)
+    assert.match(denoiseFilter('standard', -33.5) ?? '', /afftdn=nr=24:nf=-30:tn=1$/)
+    assert.match(denoiseFilter('strong', -40) ?? '', /anlmdn=s=0\.01000$/)
+    // Out-of-range floors are clamped to what afftdn accepts.
+    assert.match(denoiseFilter('light', -120) ?? '', /nf=-80/)
+    assert.match(denoiseFilter('light', -5) ?? '', /nf=-20/)
+    assert.match(denoiseFilter('light', Number.NaN) ?? '', /nf=-47/)
+  })
+
+  it('reads the noise floor from astats output', async () => {
+    const { parseNoiseFloor } = await import('../electron/plan')
+    assert.equal(parseNoiseFloor('[Parsed_astats_0 @ 0x1] Noise floor dB: -57.639365\n'), -57.639365)
+    assert.equal(parseNoiseFloor('Noise floor dB: -inf'), -90)
+    assert.equal(parseNoiseFloor('no stats here'), null)
+  })
+
+  it('finds the mic track after the system track', async () => {
+    const { micStreamIndex } = await import('../electron/plan')
+    assert.equal(micStreamIndex(true, true), 1)
+    assert.equal(micStreamIndex(false, true), 0)
+    assert.equal(micStreamIndex(true, false), null)
+  })
+
+  it('filters only the mic stream on export', () => {
+    const args = buildExportArgs({ input: 'i.mp4', output: 'o.mp4', preset: 'high', hasAudio: true, micDenoise: { streamIndex: 1, level: 'standard' } })
+    const at = args.indexOf('-filter:a:1')
+    assert.ok(at > 0)
+    assert.match(args[at + 1], /afftdn/)
+    assert.ok(!args.includes('-af'), 'no filter on every audio stream')
+    assert.ok(!buildExportArgs({ input: 'i', output: 'o', preset: 'high', hasAudio: true, micDenoise: { streamIndex: 1, level: 'off' } }).some((arg) => arg.startsWith('-filter:a')))
+  })
+})

@@ -42,6 +42,7 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
       micDeviceId: '',
       cameraDeviceId: '',
       prompter: defaultPrompter(),
+      micDenoise: 'off',
     },
     draft: defaultDraft(),
     lastBackend: null,

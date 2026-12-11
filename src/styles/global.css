@@ -252,13 +252,14 @@ kbd {
 .side { min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; scrollbar-width: none; }
 .side::-webkit-scrollbar { display: none; }
 
-/* Dot-grid card around the preview: 2×2 px dots on a 6 px pitch, matched to the reference (#FEFDFC, #F3F2F1). */
-.stage-card {
-  padding: 14px; gap: 12px;
+/* Setup page cards (preview, audio, camera) share a dot grid: 2×2 px dots on a 6 px pitch,
+   matched to the reference (#FEFDFC, #F3F2F1). */
+.setup-grid .card {
   background-color: #fefdfc;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Crect x='2' y='0' width='2' height='2' fill='%23f3f2f1'/%3E%3C/svg%3E");
   background-size: 6px 6px;
 }
+.stage-card { padding: 14px; gap: 12px; }
 .stage-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; }
 .stage-caption { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13.5px; white-space: nowrap; }
 .stage-caption em {
@@ -651,6 +652,19 @@ label.foot-item { cursor: pointer; }
 }
 .preset i svg { width: 11px; height: 11px; stroke-width: 3; }
 .preset.on i { background: var(--accent); border-color: var(--accent); }
+.denoise { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--inset); border: 1px solid var(--line); }
+.denoise-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.denoise-h .row-label small { white-space: nowrap; }
+.denoise-ab { display: flex; align-items: center; gap: 6px; }
+.denoise-hint { margin-right: auto; font-size: 11.5px; color: var(--faint); }
+.ab-btn {
+  height: 26px; padding: 0 10px; border: 0; border-radius: 7px; display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600;
+  background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); transition: background 0.15s;
+}
+.ab-btn svg { width: 11px; height: 11px; }
+.ab-btn:hover:not(:disabled) { background: var(--surface-3); }
+.ab-btn.on { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.ab-btn:disabled { opacity: 0.45; }
 .save-to { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .path-mini {
   border: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-sm); border-radius: 9px; height: 32px; padding: 0 10px;

@@ -119,6 +119,16 @@ export function prompterPxPerSecond(speed: number, fontSize: number): number {
   return (Math.max(0, Math.min(100, speed)) / 100) * fontSize * 3
 }
 
+/** Microphone noise reduction applied when exporting (the recorded master keeps the raw mic). */
+export type DenoiseLevel = 'off' | 'light' | 'standard' | 'strong'
+
+export const DENOISE_LEVELS: ReadonlyArray<{ id: DenoiseLevel; name: string }> = [
+  { id: 'off', name: '关' },
+  { id: 'light', name: '轻' },
+  { id: 'standard', name: '标准' },
+  { id: 'strong', name: '强' },
+]
+
 export interface Settings {
   hotkeys: Hotkeys
   saveDir: string
@@ -126,6 +136,7 @@ export interface Settings {
   micDeviceId: string
   cameraDeviceId: string
   prompter: PrompterSettings
+  micDenoise: DenoiseLevel
 }
 
 export interface DraftConfig {

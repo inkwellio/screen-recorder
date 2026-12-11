@@ -132,6 +132,21 @@ export function createPrompterWindow(bounds: Bounds): BrowserWindow {
   return win
 }
 
+/**
+ * Shows or hides the prompter without hide()/show(). On Windows this transparent, non-activating
+ * window stops receiving any mouse input after hide() + showInactive() (reproduced with real OS
+ * clicks: the OS still targets the window, but the page never gets the events). Fading it out and
+ * making it click-through keeps input working, and it is raised again when shown.
+ */
+export function setPrompterVisible(win: BrowserWindow, visible: boolean): void {
+  win.setIgnoreMouseEvents(!visible)
+  win.setOpacity(visible ? 1 : 0)
+  if (visible) {
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.moveTop()
+  }
+}
+
 export function closeWindow(win: BrowserWindow | null): null {
   if (win && !win.isDestroyed()) win.close()
   return null

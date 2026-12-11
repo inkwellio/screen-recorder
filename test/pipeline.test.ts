@@ -8,7 +8,7 @@ import { resolveFfmpeg, resolveFfprobe } from '../electron/binaries'
 import { remuxPreview } from '../electron/engine'
 import { startExport } from '../electron/export'
 import { probeMedia } from '../electron/media-info'
-import { buildExportArgs, buildRecordArgs, type EncoderKind, type RecordRequest } from '../electron/plan'
+import { buildDenoisePreviewArgs, buildExportArgs, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
 
 const ffmpeg = resolveFfmpeg()
 const ffprobe = resolveFfprobe()
@@ -173,5 +173,60 @@ describe('ffmpeg pipeline', () => {
     const highRun = await run(buildExportArgs({ input: preview, output: high, preset: 'high', hasAudio: true }))
     assert.equal(highRun.code, 0, highRun.stderr.slice(-1500))
     assert.equal((await probeMedia(ffprobe, high)).videoCodec, 'h264')
+  })
+  it('denoises only the mic track on export and renders A/B clips', async () => {
+    const master = path.join(outDir, 'master-noisy.mp4')
+    const req: RecordRequest = {
+      ...base(master, false),
+      pip: null,
+      audio: {
+        type: 'lavfi-pair',
+        system: { spec: 'sine=frequency=440:sample_rate=48000', volume: 50 },
+        // Room-level background noise (about -60 dB) with a fixed seed, so every run measures the same thing.
+        mic: { spec: 'anoisesrc=color=pink:amplitude=0.005:seed=1234:sample_rate=48000', volume: 100 },
+      },
+    }
+    const recorded = await run(withDuration(buildRecordArgs(req), 3))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+
+    const levels = async (file: string) => {
+      const out: number[] = []
+      for (const stream of [0, 1]) {
+        const probe = await new Promise<string>((resolve) => {
+          const child = spawn(ffmpeg, ['-hide_banner', '-i', file, '-map', `0:a:${stream}`, '-af', 'atrim=1:3,astats=metadata=1:reset=0', '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] })
+          let text = ''
+          child.stderr.on('data', (buf: Buffer) => { text += buf.toString() })
+          child.on('close', () => resolve(text))
+        })
+        out.push(Number(/RMS level dB:\s*(-?[\d.]+)/.exec(probe)?.[1]))
+      }
+      return out
+    }
+
+    const output = path.join(outDir, 'denoised.mp4')
+    // Same flow as the app: measure the mic noise floor, then denoise against it.
+    const measured = await new Promise<string>((resolve) => {
+      const child = spawn(ffmpeg, buildNoiseFloorArgs(master, 1), { stdio: ['ignore', 'ignore', 'pipe'] })
+      let text = ''
+      child.stderr.on('data', (buf: Buffer) => { text += buf.toString() })
+      child.on('close', () => resolve(text))
+    })
+    const noiseFloorDb = parseNoiseFloor(measured)
+    assert.ok(noiseFloorDb !== null && noiseFloorDb < -45 && noiseFloorDb > -75, `noise floor ${noiseFloorDb}`)
+    const exported = await run(buildExportArgs({ input: master, output, preset: 'high', hasAudio: true, micDenoise: { streamIndex: 1, level: 'standard', noiseFloorDb } }))
+    assert.equal(exported.code, 0, exported.stderr.slice(-1500))
+    assert.equal((await probeMedia(ffprobe, output)).audioStreams, 2)
+    const [systemBefore, micBefore] = await levels(master)
+    const [systemAfter, micAfter] = await levels(output)
+    assert.ok(Math.abs(systemAfter - systemBefore) < 0.5, `system audio changed: ${systemBefore} -> ${systemAfter}`)
+    assert.ok(micBefore - micAfter > 5, `mic noise only dropped ${micBefore - micAfter} dB`)
+
+    for (const level of ['off', 'standard'] as const) {
+      const clip = path.join(outDir, `clip-${level}.wav`)
+      const made = await run(buildDenoisePreviewArgs({ input: master, output: clip, micIndex: 1, start: 0.5, seconds: 2, level }))
+      assert.equal(made.code, 0, made.stderr.slice(-800))
+      const info = await probeMedia(ffprobe, clip)
+      assert.ok(info.durationSec > 1.8 && info.durationSec < 2.2, `clip ${info.durationSec}s`)
+    }
   })
 })
