@@ -38,6 +38,7 @@ const api: LightRecBridge = {
   redetectMachine: (): Promise<void> => ipcRenderer.invoke('machine:detect'),
   togglePrompter: (): Promise<void> => ipcRenderer.invoke('prompter:toggle'),
   hidePrompter: (): Promise<void> => ipcRenderer.invoke('prompter:hide'),
+  resizePrompter: (width: number, height: number): Promise<void> => ipcRenderer.invoke('prompter:resize', { width, height }),
   windowControl: (action: 'minimize' | 'maximize' | 'close'): Promise<void> => ipcRenderer.invoke('window:control', action),
   onState: (cb: (state: AppState) => void): (() => void) => listen('state', cb),
   onTick: (cb: (elapsedMs: number) => void): (() => void) => listen('rec:tick', cb),

@@ -59,7 +59,7 @@ export function PrompterEditor({
         <div className="modal-h">
           <div>
             <h2>提词器</h2>
-            <p className="modal-sub">录制时以悬浮窗显示在屏幕上方，只有你看得到，不会被录进视频</p>
+            <p className="modal-sub">录制时以悬浮窗显示在屏幕左侧（可拖动），只有你看得到，不会被录进视频</p>
           </div>
           <button type="button" className="icon-btn" onClick={close} aria-label="关闭">×</button>
         </div>
@@ -102,6 +102,13 @@ export function PrompterEditor({
               <small>0 为手动，用滚轮翻页</small>
             </span>
             <Slider label="滚动速度" showLabel={false} value={prompter.speed} onChange={(speed) => save({ speed })} />
+          </div>
+          <div className="row">
+            <span className="row-label">
+              背景不透明度
+              <small>0 为全透明，只显示文字</small>
+            </span>
+            <Slider label="背景不透明度" showLabel={false} value={prompter.opacity ?? 45} onChange={(opacity) => save({ opacity })} />
           </div>
           <div className="row">
             <span className="row-label">录制时显示</span>

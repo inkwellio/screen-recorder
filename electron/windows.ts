@@ -104,23 +104,23 @@ export function createCursorWindow(bounds: Bounds): BrowserWindow {
 }
 
 /**
- * Teleprompter: an opaque window (transparent windows cannot be resized on Windows),
- * content-protected so it never shows up in the recording, and non-focusable so
- * clicking it does not pull focus away from the app being recorded.
+ * Teleprompter: a transparent window whose panel opacity the user picks, content-protected
+ * so it never shows up in the recording (verified for transparent windows with both ddagrab
+ * and gdigrab), and non-focusable so clicking it leaves focus with the app being recorded.
+ * Windows cannot resize transparent windows natively, so the page resizes it through IPC.
  */
 export function createPrompterWindow(bounds: Bounds): BrowserWindow {
   const win = new BrowserWindow({
     ...bounds,
-    minWidth: 360,
-    minHeight: 150,
     frame: false,
-    backgroundColor: '#fcfaf6',
+    transparent: true,
+    backgroundColor: '#00000000',
     alwaysOnTop: true,
     skipTaskbar: true,
-    resizable: true,
+    resizable: false,
     movable: true,
     focusable: false,
-    hasShadow: true,
+    hasShadow: false,
     show: false,
     title: 'LightRec-prompter',
     webPreferences: prefs(),
