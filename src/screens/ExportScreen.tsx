@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AppState, ExportPreset } from '../../shared/types'
+import { DENOISE_LEVELS, type AppState, type ExportPreset } from '../../shared/types'
 import { Banner } from '../components/chrome'
+import { DenoiseControl } from '../components/DenoiseControl'
 import { IconCheck, IconExport, IconFolder, IconPause, IconPlay } from '../components/icons'
 import { formatBytes, formatPlayer, resolutionDetail } from '../lib/format'
 
@@ -126,6 +127,13 @@ export function ExportScreen({ state }: { state: AppState }) {
             </button>
           ))}
         </div>
+        {result.hasMicAudio && (
+          <DenoiseControl
+            level={state.settings.micDenoise ?? 'off'}
+            currentTime={() => videoRef.current?.currentTime ?? 0}
+            onPause={() => videoRef.current?.pause()}
+          />
+        )}
         <div className="save-to">
           <span className="row-label">保存到</span>
           <button type="button" className="path-mini" title={state.settings.saveDir} onClick={() => void window.lightrec.pickDirectory()}>
@@ -136,7 +144,7 @@ export function ExportScreen({ state }: { state: AppState }) {
           <div><dt>文件名</dt><dd title={outName}>{outName}</dd></div>
           <div><dt>视频</dt><dd>H.264 · {preset === 'high' ? 'CRF 18' : 'CRF 6'} · {preset === 'high' ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
           <div><dt>色彩</dt><dd>BT.709 · {preset === 'high' ? '4:2:0 · 有限范围' : `${result.chroma444 ? '4:4:4' : '4:2:0'} · 全范围`}</dd></div>
-          <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${tracks.length} 条音轨` : '无音频'}</dd></div>
+          <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${tracks.length} 条音轨${result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off' ? ` · 麦克风降噪（${DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name}）` : ''}` : '无音频'}</dd></div>
         </dl>
         <Banner error={state.exportJob.error} warning={null} />
         <div className="export-actions">

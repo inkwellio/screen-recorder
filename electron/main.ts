@@ -12,13 +12,15 @@ import { compactError, LiveEncode, remuxPreview } from './engine'
 import { startExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { captureRect, even, type CameraMode } from './plan'
+import { buildDenoisePreviewArgs, buildNoiseFloorArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, even, micStreamIndex, parseNoiseFloor, type CameraMode } from './plan'
+import { runCommand } from './proc'
 import { dropSegments, purgeStaleSessions, removeDir, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
 import {
   closeWindow,
   createBarWindow,
   createPrompterWindow,
+  setPrompterVisible,
   createCountdownWindow,
   createCursorWindow,
   createMainWindow as buildMainWindow,
@@ -36,7 +38,7 @@ import type {
   RegionRect,
   Settings,
 } from '../shared/types'
-import { defaultPrompterBounds, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
+import { type DenoiseLevel, defaultPrompterBounds, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
 import { autoQuality, type MachineProfile } from '../shared/quality'
 import { detectMachine, gpuNameFrom, machineFingerprint } from './machine'
 
@@ -650,6 +652,41 @@ function closeCountdown(): void {
   countdownWindow = closeWindow(countdownWindow)
 }
 
+/** Length of each A/B listening clip. */
+const DENOISE_CLIP_SECONDS = 8
+
+/** The raw and denoised A/B clips live next to the preview, inside the session folder. */
+function denoiseClipPaths(previewPath: string): [string, string] {
+  const dir = path.dirname(previewPath)
+  return [path.join(dir, 'mic-raw.wav'), path.join(dir, 'mic-denoised.wav')]
+}
+
+/** Measured mic noise floor per preview file, so export and A/B clips share one measurement. */
+const noiseFloorCache = new Map<string, Promise<number>>()
+
+function micNoiseFloor(result: RecordingResult, micIndex: number): Promise<number> {
+  let pending = noiseFloorCache.get(result.previewPath)
+  if (!pending) {
+    pending = runCommand(ffmpegBin, buildNoiseFloorArgs(result.previewPath, micIndex), 60000)
+      .then((run) => {
+        const floor = parseNoiseFloor(run.stderr) ?? DEFAULT_NOISE_FLOOR_DB
+        log(`mic noise floor ${floor.toFixed(1)} dB`)
+        return floor
+      })
+      .catch(() => DEFAULT_NOISE_FLOOR_DB)
+    noiseFloorCache.set(result.previewPath, pending)
+  }
+  return pending
+}
+
+/** Mic denoising for an export, or null when it is off or the recording has no mic track. */
+async function exportMicDenoise(result: RecordingResult): Promise<{ streamIndex: number; level: DenoiseLevel; noiseFloorDb: number } | null> {
+  const streamIndex = micStreamIndex(result.hasSystemAudio, result.hasMicAudio)
+  const level = state.settings.micDenoise
+  if (streamIndex === null || level === 'off') return null
+  return { streamIndex, level, noiseFloorDb: await micNoiseFloor(result, streamIndex) }
+}
+
 function hasPrompterText(): boolean {
   return state.settings.prompter.text.trim().length > 0
 }
@@ -670,7 +707,7 @@ function prompterBounds(): { x: number; y: number; width: number; height: number
 function showPrompter(): void {
   if (!state.settings.prompter.enabled || !hasPrompterText()) return
   if (prompterWindow && !prompterWindow.isDestroyed()) {
-    prompterWindow.showInactive()
+    setPrompterVisible(prompterWindow, true)
   } else {
     prompterWindow = createPrompterWindow(prompterBounds())
     const remember = () => {
@@ -688,7 +725,7 @@ function showPrompter(): void {
 }
 
 function hidePrompter(): void {
-  if (prompterWindow && !prompterWindow.isDestroyed()) prompterWindow.hide()
+  if (prompterWindow && !prompterWindow.isDestroyed()) setPrompterVisible(prompterWindow, false)
   state.recording.prompterVisible = false
 }
 
@@ -1138,6 +1175,7 @@ function registerIpc(): void {
       hasAudio: result.hasSystemAudio || result.hasMicAudio,
       fps: result.fps,
       chroma444: result.chroma444,
+      micDenoise: await exportMicDenoise(result),
       durationSec: result.durationSec,
       onProgress: (progress) => {
         state.exportJob.progress = progress
@@ -1157,6 +1195,30 @@ function registerIpc(): void {
       state.exportJob = { ...state.exportJob, status: 'error', outputPath: null, error: outcome.error }
     }
     broadcast()
+  })
+  // Renders a few seconds of the mic track, raw or denoised, so the user can compare before exporting.
+  ipcMain.handle('export:denoise-clip', async (_event, request: { start: number; level: DenoiseLevel }) => {
+    const result = state.result
+    const micIndex = result ? micStreamIndex(result.hasSystemAudio, result.hasMicAudio) : null
+    if (!result || micIndex === null) return null
+    const [rawClip, denoisedClip] = denoiseClipPaths(result.previewPath)
+    const output = request.level === 'off' ? rawClip : denoisedClip
+    const args = buildDenoisePreviewArgs({
+      input: result.previewPath,
+      output,
+      micIndex,
+      start: Math.min(Math.max(0, request.start), Math.max(0, result.durationSec - 1)),
+      seconds: DENOISE_CLIP_SECONDS,
+      level: request.level,
+      noiseFloorDb: request.level === 'off' ? undefined : await micNoiseFloor(result, micIndex),
+    })
+    const run = await runCommand(ffmpegBin, args, 30000)
+    if (run.code !== 0) {
+      log(`降噪试听生成失败 ${compactError(run.stderr)}`)
+      return null
+    }
+    // A query string defeats the media cache, since the same file name is reused for each clip.
+    return `${mediaUrl(output)}?t=${Date.now()}`
   })
   ipcMain.handle('export:cancel', async () => {
     // The export:start handler records the outcome and broadcasts it.
@@ -1303,7 +1365,7 @@ async function boot(): Promise<void> {
     callback(permission === 'media' || permission === 'display-capture')
   })
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'media' || permission === 'display-capture')
-  handleMediaProtocol(() => state.result?.previewPath ?? null, log)
+  handleMediaProtocol(() => (state.result ? [state.result.previewPath, ...denoiseClipPaths(state.result.previewPath)] : []), log)
   registerIpc()
   // The window opens first; capability probing and device listing fill in behind it.
   createMainWindow()

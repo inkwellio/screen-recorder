@@ -1,4 +1,4 @@
-import type { PipPosition, PipShape } from '../shared/types'
+import type { DenoiseLevel, PipPosition, PipShape } from '../shared/types'
 
 /** H.264 hardware encoders top out at 4096 px per side; the hevc_* kinds cover wider screens. */
 export type EncoderKind = 'libx264' | 'nvenc' | 'qsv' | 'amf' | 'hevc_nvenc' | 'hevc_qsv' | 'hevc_amf'
@@ -393,6 +393,83 @@ export function buildRecordArgs(req: RecordRequest): string[] {
   return args
 }
 
+/** Used when the noise floor could not be measured; typical of a quiet room. */
+export const DEFAULT_NOISE_FLOOR_DB = -50
+
+/**
+ * Microphone noise reduction, tuned to the recording's own noise floor (measured with
+ * `buildNoiseFloorArgs`): a high-pass for fan and desk rumble, FFT denoising (afftdn) whose
+ * noise-floor setting follows the measurement, and for "strong" a non-local-means pass (anlmdn)
+ * sized to the noise amplitude. A fixed noise-floor setting only works at one noise level; with the
+ * measured one, on speech-band tone + pink noise the noise drops by about
+ *   quiet room (-60 dB): 8 / 8.5 / 26 dB     loud fan (-40 dB): 13 / 19 / 28 dB
+ * for light / standard / strong, while speech level moves well under 1 dB.
+ */
+export function denoiseFilter(level: DenoiseLevel, noiseFloorDb: number = DEFAULT_NOISE_FLOOR_DB): string | null {
+  if (level === 'off') return null
+  const floor = Number.isFinite(noiseFloorDb) ? noiseFloorDb : DEFAULT_NOISE_FLOOR_DB
+  // afftdn's noise floor sits 3 dB above the measured minimum (within its accepted -80…-20 dB). Larger margins
+  // remove more noise in loud rooms but measurably attenuate speech that is only slightly louder than the noise.
+  const nf = Math.round(Math.min(-20, Math.max(-80, floor + 3)))
+  switch (level) {
+    case 'light':
+      return `highpass=f=80,afftdn=nr=12:nf=${nf}:tn=1`
+    case 'standard':
+      return `highpass=f=80,afftdn=nr=24:nf=${nf}:tn=1`
+    case 'strong': {
+      // anlmdn's strength is the noise amplitude (linear), derived from the measured floor.
+      const strength = Math.min(0.1, Math.max(0.00001, 10 ** (floor / 20)))
+      return `highpass=f=90,afftdn=nr=24:nf=${nf}:tn=1,anlmdn=s=${strength.toFixed(5)}`
+    }
+  }
+}
+
+/** Measures the mic track's noise floor (quietest stretch) over its first minutes. */
+export function buildNoiseFloorArgs(input: string, micIndex: number, maxSeconds = 600): string[] {
+  return [
+    '-hide_banner', '-nostdin', '-t', String(maxSeconds), '-i', input, '-map', `0:a:${micIndex}`,
+    '-af', 'astats=measure_perchannel=none:measure_overall=Noise_floor', '-f', 'null', '-',
+  ]
+}
+
+export function parseNoiseFloor(stderr: string): number | null {
+  const match = /Noise floor dB:\s*(-?[\d.]+|-?inf)/i.exec(stderr)
+  if (!match) return null
+  const value = Number(match[1])
+  // Digital silence reports -inf; treat it as "no measurable noise".
+  return Number.isFinite(value) ? value : -90
+}
+
+/**
+ * Index of the microphone among the master's audio streams: the mic follows the system track
+ * when both were recorded. Null when there is no mic track.
+ */
+export function micStreamIndex(hasSystemAudio: boolean, hasMicAudio: boolean): number | null {
+  if (!hasMicAudio) return null
+  return hasSystemAudio ? 1 : 0
+}
+
+/** A short WAV of the mic track starting at `start`, optionally denoised, for A/B listening. */
+export function buildDenoisePreviewArgs(options: {
+  input: string
+  output: string
+  micIndex: number
+  start: number
+  seconds: number
+  level: DenoiseLevel
+  noiseFloorDb?: number
+}): string[] {
+  const args = [
+    '-hide_banner', '-y', '-loglevel', 'error',
+    '-ss', Math.max(0, options.start).toFixed(2), '-i', options.input,
+    '-map', `0:a:${options.micIndex}`, '-t', String(options.seconds),
+  ]
+  const filter = denoiseFilter(options.level, options.noiseFloorDb)
+  if (filter) args.push('-af', filter)
+  args.push('-c:a', 'pcm_s16le', '-ar', '48000', options.output)
+  return args
+}
+
 /** YouTube plays back at most 60 fps, so higher-rate masters are resampled for that preset. */
 export const YOUTUBE_MAX_FPS = 60
 
@@ -405,6 +482,8 @@ export function buildExportArgs(options: {
   fps?: number
   /** The master is 4:4:4; the near-lossless preset keeps it, the YouTube preset converts to 4:2:0. */
   chroma444?: boolean
+  /** Denoise only the microphone stream, at this output audio index. */
+  micDenoise?: { streamIndex: number; level: DenoiseLevel; noiseFloorDb?: number } | null
 }): string[] {
   const high = options.preset === 'high'
   const keep444 = !high && Boolean(options.chroma444)
@@ -427,6 +506,9 @@ export function buildExportArgs(options: {
       ? 'colorprim=bt709:transfer=bt709:colormatrix=bt709'
       : 'colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=on',
   )
+  const micFilter = options.micDenoise ? denoiseFilter(options.micDenoise.level, options.micDenoise.noiseFloorDb) : null
+  // Per-stream filter: only the microphone is touched, the system-audio track stays as recorded.
+  if (options.hasAudio && micFilter) args.push(`-filter:a:${options.micDenoise!.streamIndex}`, micFilter)
   if (options.hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000')
   args.push('-movflags', '+faststart', options.output)
   return args

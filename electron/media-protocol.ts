@@ -1,5 +1,6 @@
 import { protocol } from 'electron'
 import fs from 'fs'
+import path from 'path'
 import { Readable } from 'stream'
 import { samePath } from './sessions'
 
@@ -19,21 +20,22 @@ export function registerMediaScheme(): void {
   ])
 }
 
+const CONTENT_TYPES: Record<string, string> = { '.mp4': 'video/mp4', '.wav': 'audio/wav' }
+
 /**
- * Serves the recording preview to the renderer. Only the file returned by
- * `allowed()` is readable, so the renderer cannot read anything else on disk.
+ * Serves the recording preview (and its denoise A/B clips) to the renderer. Only the files
+ * returned by `allowed()` are readable, so the renderer cannot read anything else on disk.
  */
-export function handleMediaProtocol(allowed: () => string | null, log: (line: string) => void): void {
+export function handleMediaProtocol(allowed: () => string[], log: (line: string) => void): void {
   protocol.handle('media', async (request) => {
     try {
       const url = new URL(request.url)
       let filePath = decodeURIComponent(url.pathname)
       if (process.platform === 'win32' && /^\/[A-Za-z]:\//.test(filePath)) filePath = filePath.slice(1)
-      const target = allowed()
-      if (!target || !samePath(filePath, target) || !fs.existsSync(filePath)) return new Response('forbidden', { status: 403 })
+      if (!allowed().some((target) => samePath(filePath, target)) || !fs.existsSync(filePath)) return new Response('forbidden', { status: 403 })
       const stat = fs.statSync(filePath)
       const range = request.headers.get('range')
-      const contentType = 'video/mp4'
+      const contentType = CONTENT_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream'
       if (range) {
         const match = /bytes=(\d+)-(\d*)/.exec(range)
         if (!match) return new Response('bad range', { status: 416 })

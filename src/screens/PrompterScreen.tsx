@@ -20,7 +20,15 @@ export function PrompterScreen() {
   const prompter = state?.settings.prompter
   const status = state?.recording.status
   const pxPerSecond = prompter ? prompterPxPerSecond(prompter.speed, prompter.fontSize) : 0
-  const running = playing && status === 'recording' && pxPerSecond > 0
+  // Hidden from the recording bar: hold the place, so reading resumes exactly where it stopped.
+  const visible = state?.recording.prompterVisible !== false
+  const running = playing && visible && status === 'recording' && pxPerSecond > 0
+  // Rapid clicks on A+/快 must build on each other, not on the last state the main process echoed back.
+  const latest = useRef(prompter)
+  const pendingUpdates = useRef(0)
+  useEffect(() => {
+    if (pendingUpdates.current === 0) latest.current = prompter
+  }, [prompter])
 
   // Auto-scroll only while actually recording, so the countdown and pauses keep the text still.
   useEffect(() => {
@@ -61,9 +69,17 @@ export function PrompterScreen() {
 
   if (!state || !prompter) return <div className="prompter" />
 
-  const update = (patch: Partial<PrompterSettings>) => void window.lightrec.updateSettings({ prompter: { ...prompter, ...patch } })
-  const font = (delta: number) => update({ fontSize: Math.max(PROMPTER_FONT.min, Math.min(PROMPTER_FONT.max, prompter.fontSize + delta)) })
-  const speed = (delta: number) => update({ speed: Math.max(0, Math.min(100, prompter.speed + delta)) })
+  const current = () => latest.current ?? prompter
+  const update = (patch: Partial<PrompterSettings>) => {
+    const next = { ...current(), ...patch }
+    latest.current = next
+    pendingUpdates.current += 1
+    void window.lightrec.updateSettings({ prompter: next }).finally(() => {
+      pendingUpdates.current -= 1
+    })
+  }
+  const font = (delta: number) => update({ fontSize: Math.max(PROMPTER_FONT.min, Math.min(PROMPTER_FONT.max, current().fontSize + delta)) })
+  const speed = (delta: number) => update({ speed: Math.max(0, Math.min(100, current().speed + delta)) })
   const opacity = prompter.opacity ?? 45
   const theme = prompterTheme(prompter.theme)
 
