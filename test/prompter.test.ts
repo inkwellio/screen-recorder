@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { loadPersisted } from '../electron/store'
-import { defaultPrompter, defaultPrompterBounds, prompterPxPerSecond } from '../shared/types'
+import { defaultPrompter, defaultPrompterBounds, PROMPTER_THEMES, prompterPxPerSecond, prompterTheme, type PrompterTheme } from '../shared/types'
 import { scriptLength } from '../src/components/PrompterEditor'
 
 describe('prompter', () => {
@@ -62,5 +62,20 @@ describe('prompter', () => {
     assert.equal(prompter.fontSize, 48)
     assert.equal(prompter.speed, defaultPrompter().speed)
     assert.equal(prompter.enabled, true)
+  })
+
+  it('falls back to the ink theme for unknown or missing themes', () => {
+    assert.equal(prompterTheme(undefined).id, 'ink')
+    assert.equal(prompterTheme('neon' as PrompterTheme).id, 'ink')
+    assert.equal(prompterTheme('paper').light, true)
+    assert.equal(new Set(PROMPTER_THEMES.map((theme) => theme.id)).size, PROMPTER_THEMES.length)
+  })
+
+  it('gives settings saved before themes existed the default theme', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lightrec-prompter-')), 'settings.json')
+    fs.writeFileSync(file, JSON.stringify({ version: 2, settings: { prompter: { text: 'x', opacity: 30 } }, draft: {} }))
+    const prompter = loadPersisted(file, 'win32', '').settings.prompter
+    assert.equal(prompter.theme, 'ink')
+    assert.equal(prompter.opacity, 30)
   })
 })

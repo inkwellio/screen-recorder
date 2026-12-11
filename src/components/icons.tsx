@@ -41,7 +41,10 @@ export const IconMouse = (props: IconProps) => (
   <svg {...base(props)}><rect x="7" y="3" width="10" height="18" rx="5" /><path d="M12 7v3" /></svg>
 )
 export const IconGear = (props: IconProps) => (
-  <svg {...base(props)}><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18" /></svg>
+  <svg {...base(props)}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+  </svg>
 )
 export const IconBack = (props: IconProps) => (
   <svg {...base(props)}><path d="M15 5 8 12l7 7" /></svg>
@@ -52,7 +55,7 @@ export const IconClose = (props: IconProps) => <svg {...base(props)}><path d="M6
 export const IconFolder = (props: IconProps) => (
   <svg {...base(props)}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" /></svg>
 )
-export const IconPlay = (props: IconProps) => <svg {...base(props)} fill="currentColor" strokeWidth={2}><path d="M8 5.5v13l11-6.5-11-6.5z" /></svg>
+export const IconPlay = (props: IconProps) => <svg {...base(props)} fill="currentColor" stroke="currentColor" strokeWidth={1.2}><path d="M8.5 6v12l10-6-10-6z" /></svg>
 export const IconPause = (props: IconProps) => <svg {...base(props)} strokeWidth={2.6}><path d="M8.5 6v12M15.5 6v12" /></svg>
 export const IconStop = (props: IconProps) => <svg {...base(props)} fill="currentColor" stroke="none"><rect x="7" y="7" width="10" height="10" rx="1.5" /></svg>
 export const IconCheck = (props: IconProps) => <svg {...base(props)}><path d="M5 12.5 9.2 17 19 7" /></svg>

@@ -3,7 +3,7 @@ import type { AppState, CaptureMode, DisplayInfo, DraftConfig, FpsSetting, PipPo
 import { HDR_NOTE, resolveFps } from '../../shared/types'
 import { autoQuality } from '../../shared/quality'
 import { Banner, Keys, Segmented, Slider, Toggle } from '../components/chrome'
-import { IconAudio, IconCamera, IconMic, IconMonitor, IconMouse, IconRegion, IconScript, IconSpeaker, IconText, IconWindow } from '../components/icons'
+import { IconAudio, IconCamera, IconClose, IconMic, IconMonitor, IconMouse, IconRegion, IconScript, IconSpeaker, IconText, IconWindow } from '../components/icons'
 import { captureLabel } from '../lib/format'
 import { PrompterEditor, scriptLength } from '../components/PrompterEditor'
 
@@ -483,7 +483,7 @@ function WindowPicker({
       <div className="modal" onClick={(event) => event.stopPropagation()}>
         <div className="modal-h">
           <h2>选择窗口</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">×</button>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭"><IconClose /></button>
         </div>
         {!items && <p className="muted">正在读取窗口…</p>}
         {items && !items.length && <p className="muted">没有可录制的窗口</p>}

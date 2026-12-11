@@ -62,6 +62,23 @@ export interface Hotkeys {
   region: string
 }
 
+export type PrompterTheme = 'ink' | 'paper' | 'black' | 'sage'
+
+/**
+ * Prompter colour themes. `panel` and `text` are "r, g, b" triplets so the panel opacity can be
+ * applied on top; `light` themes use dark text and therefore a light text shadow.
+ */
+export const PROMPTER_THEMES: ReadonlyArray<{ id: PrompterTheme; name: string; panel: string; text: string; light: boolean }> = [
+  { id: 'ink', name: '墨色', panel: '30, 26, 20', text: '251, 247, 238', light: false },
+  { id: 'paper', name: '纸张', panel: '250, 247, 239', text: '42, 37, 30', light: true },
+  { id: 'black', name: '纯黑', panel: '0, 0, 0', text: '255, 255, 255', light: false },
+  { id: 'sage', name: '护眼', panel: '31, 44, 36', text: '230, 239, 224', light: false },
+]
+
+export function prompterTheme(id: PrompterTheme | undefined): (typeof PROMPTER_THEMES)[number] {
+  return PROMPTER_THEMES.find((theme) => theme.id === id) ?? PROMPTER_THEMES[0]
+}
+
 /** Teleprompter shown during recording; its window is excluded from capture. */
 export interface PrompterSettings {
   text: string
@@ -73,6 +90,7 @@ export interface PrompterSettings {
   speed: number
   /** Panel background opacity 0–100; 0 leaves only the (shadowed) text over the screen. */
   opacity: number
+  theme: PrompterTheme
   /** Last window position and size in DIP, or null for the default spot above the recording. */
   bounds: { x: number; y: number; width: number; height: number } | null
 }
@@ -93,7 +111,7 @@ export function defaultPrompterBounds(area: { x: number; y: number; width: numbe
 }
 
 export function defaultPrompter(): PrompterSettings {
-  return { text: '', enabled: true, fontSize: PROMPTER_FONT.default, speed: 30, opacity: 45, bounds: null }
+  return { text: '', enabled: true, fontSize: PROMPTER_FONT.default, speed: 30, opacity: 45, theme: 'ink', bounds: null }
 }
 
 /** Auto-scroll speed in px per second for a 0–100 setting, scaled with the font so lines pass at a similar pace. */
