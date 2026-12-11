@@ -653,8 +653,9 @@ label.foot-item { cursor: pointer; }
 .preset i svg { width: 11px; height: 11px; stroke-width: 3; }
 .preset.on i { background: var(--accent); border-color: var(--accent); }
 .denoise { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--inset); border: 1px solid var(--line); }
-.denoise-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.denoise-h .row-label small { white-space: nowrap; }
+/* Wraps in a narrow column instead of pushing the level picker past the edge. */
+.denoise-h { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.denoise-h .row-label { min-width: 0; flex: 1 1 140px; }
 .denoise-ab { display: flex; align-items: center; gap: 6px; }
 .denoise-hint { margin-right: auto; font-size: 11.5px; color: var(--faint); }
 .ab-btn {
@@ -665,6 +666,48 @@ label.foot-item { cursor: pointer; }
 .ab-btn:hover:not(:disabled) { background: var(--surface-3); }
 .ab-btn.on { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 .ab-btn:disabled { opacity: 0.45; }
+/* Export column: header and the export button stay put; the options between them scroll if needed. */
+.export-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 12px;
+  margin: 0 -8px 0 0; padding: 0 8px 2px 0; scrollbar-gutter: stable;
+}
+.export-scroll::-webkit-scrollbar { width: 8px; }
+.export-scroll::-webkit-scrollbar-button { display: none; height: 0; }
+.export-scroll::-webkit-scrollbar-thumb { background: rgba(var(--ink-rgb), 0.18); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+.export-col .presets { gap: 8px; }
+.export-col .preset { padding: 10px 12px; }
+.export-col .preset small { margin-top: 2px; }
+
+.shorts-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--inset); border: 1px solid var(--line); }
+.shorts-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.shorts-positions { display: flex; gap: 4px; }
+.shorts-positions .chip-btn { min-width: 34px; justify-content: center; }
+.shorts-positions .chip-btn.on { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.shorts-note { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--faint); }
+.shorts-note.warn { color: #7a4f12; }
+
+/* 9:16 crop window over the export preview; everything outside it is dimmed. */
+.shorts-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.shorts-frame {
+  position: absolute; pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(20, 16, 10, 0.55), inset 0 0 0 2px #fcfaf6;
+  outline: 1px solid rgba(0, 0, 0, 0.35);
+}
+.shorts-frame-tag {
+  position: absolute; top: 8px; left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700;
+  background: rgba(252, 250, 246, 0.92); color: var(--text);
+}
+/* At the bottom edge, so it never sits on top of the stage play button in the middle. */
+.shorts-frame-grip {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); width: 56px; height: 28px;
+  pointer-events: auto; cursor: ew-resize; touch-action: none; user-select: none; border-radius: 50%;
+  display: grid; place-items: center; font-size: 15px; border-radius: 8px; background: rgba(252, 250, 246, 0.9); color: var(--text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.shorts-fit-note {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 5px 10px; border-radius: 8px; font-size: 12px;
+  background: rgba(252, 250, 246, 0.92); color: var(--text); white-space: nowrap;
+}
 .save-to { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .path-mini {
   border: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-sm); border-radius: 9px; height: 32px; padding: 0 10px;

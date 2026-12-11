@@ -229,4 +229,18 @@ describe('ffmpeg pipeline', () => {
       assert.ok(info.durationSec > 1.8 && info.durationSec < 2.2, `clip ${info.durationSec}s`)
     }
   })
+  it('exports a 1080×1920 Short in both framings', async () => {
+    const master = path.join(outDir, 'master-wide.mp4')
+    const recorded = await run(withDuration(buildRecordArgs({ ...base(master, false), pip: null, video: { type: 'lavfi', spec: 'testsrc2=size=1280x720:rate=30' } }), 1))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    for (const mode of ['crop', 'fit'] as const) {
+      const output = path.join(outDir, `short-${mode}.mp4`)
+      const exported = await run(buildExportArgs({ input: master, output, preset: 'shorts', hasAudio: true, fps: 30, shorts: { width: 1280, height: 720, mode, position: 0.3 } }))
+      assert.equal(exported.code, 0, exported.stderr.slice(-1500))
+      const info = await probeMedia(ffprobe, output)
+      assert.deepEqual([info.width, info.height], [1080, 1920])
+      assert.equal(info.colorRange, 'tv')
+      assert.equal(info.audioStreams, 2)
+    }
+  })
 })

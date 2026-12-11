@@ -202,3 +202,34 @@ describe('microphone denoise', () => {
     assert.ok(!buildExportArgs({ input: 'i', output: 'o', preset: 'high', hasAudio: true, micDenoise: { streamIndex: 1, level: 'off' } }).some((arg) => arg.startsWith('-filter:a')))
   })
 })
+
+describe('shorts export', () => {
+  it('cuts the 9:16 slice from 16:9 and other shapes, with even offsets', async () => {
+    const { shortsCrop } = await import('../shared/types')
+    assert.deepEqual(shortsCrop(1920, 1080, 0.5), { x: 656, y: 0, width: 608, height: 1080, upscale: 1920 / 1080 })
+    assert.equal(shortsCrop(1920, 1080, 0).x, 0)
+    assert.equal(shortsCrop(1920, 1080, 1).x + shortsCrop(1920, 1080, 1).width <= 1920, true)
+    assert.equal(shortsCrop(2560, 1440, 1).x, 2560 - 810)
+    // An already-portrait source is cropped vertically instead.
+    const tall = shortsCrop(800, 1600, 0.5)
+    assert.ok(tall.width <= 800 && tall.height <= 1600 && Math.abs(tall.width / tall.height - 9 / 16) < 0.01)
+    assert.equal(tall.y % 2, 0)
+  })
+
+  it('builds crop and fit filters at 1080×1920 in limited range', async () => {
+    const { shortsFilter } = await import('../electron/plan')
+    const crop = shortsFilter({ width: 2560, height: 1440, mode: 'crop', position: 0 })
+    assert.match(crop, /^crop=810:1440:0:0,scale=1080:1920:in_range=full:out_range=tv/)
+    const fit = shortsFilter({ width: 1920, height: 1080, mode: 'fit', position: 0.5 })
+    assert.match(fit, /split\[bgsrc\]\[fgsrc\]/)
+    assert.match(fit, /boxblur/)
+    assert.match(fit, /overlay=\(W-w\)\/2:\(H-h\)\/2/)
+  })
+
+  it('exports Shorts as a YouTube upload: limited range, 4:2:0, capped at 60 fps', () => {
+    const args = buildExportArgs({ input: 'i.mp4', output: 'o.mp4', preset: 'shorts', hasAudio: true, fps: 120, chroma444: true, shorts: { width: 1920, height: 1080, mode: 'crop', position: 0.5 } }).join(' ')
+    assert.match(args, /,fps=60 /)
+    assert.match(args, /-crf 18 -profile:v high -pix_fmt yuv420p -color_range tv/)
+    assert.throws(() => buildExportArgs({ input: 'i', output: 'o', preset: 'shorts', hasAudio: false }))
+  })
+})

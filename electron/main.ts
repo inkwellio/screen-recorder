@@ -38,7 +38,7 @@ import type {
   RegionRect,
   Settings,
 } from '../shared/types'
-import { type DenoiseLevel, defaultPrompterBounds, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
+import { type DenoiseLevel, type ShortsOptions, defaultPrompterBounds, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
 import { autoQuality, type MachineProfile } from '../shared/quality'
 import { detectMachine, gpuNameFrom, machineFingerprint } from './machine'
 
@@ -1147,11 +1147,11 @@ function registerIpc(): void {
   })
   ipcMain.handle('countdown:done', () => finishCountdown())
   ipcMain.handle('countdown:cancel', () => cancelCountdown())
-  ipcMain.handle('export:start', async (_event, preset: ExportPreset) => {
+  ipcMain.handle('export:start', async (_event, preset: ExportPreset, shorts?: ShortsOptions) => {
     const result = state.result
     if (!result || exportJob) return
     const base = result.filename.replace(/\.mp4$/i, '')
-    const suffix = preset === 'source' ? '-原画质' : ''
+    const suffix = preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''
     let output = path.join(state.settings.saveDir, `${base}${suffix}.mp4`)
     let n = 2
     while (fs.existsSync(output)) {
@@ -1175,6 +1175,14 @@ function registerIpc(): void {
       hasAudio: result.hasSystemAudio || result.hasMicAudio,
       fps: result.fps,
       chroma444: result.chroma444,
+      shorts: preset === 'shorts'
+        ? {
+            width: result.width,
+            height: result.height,
+            mode: shorts?.mode === 'fit' ? 'fit' : 'crop',
+            position: Math.min(1, Math.max(0, Number(shorts?.position ?? 0.5) || 0)),
+          }
+        : undefined,
       micDenoise: await exportMicDenoise(result),
       durationSec: result.durationSec,
       onProgress: (progress) => {
