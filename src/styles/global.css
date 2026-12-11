@@ -83,10 +83,8 @@ svg { flex: none; }
 .titlebar-crumb { color: var(--muted); font-size: 13px; }
 .titlebar-divider { width: 1px; height: 16px; background: var(--line-2); margin: 0 4px; }
 .logo-mark {
-  width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center;
-  background: var(--red); box-shadow: 0 1px 3px rgba(181, 56, 42, 0.35);
+  width: 20px; height: 20px; display: block; flex: none; object-fit: contain;
 }
-.logo-mark i { width: 6px; height: 6px; border-radius: 50%; background: var(--surface-2); }
 .icon-btn {
   width: 34px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
   display: grid; place-items: center; transition: background 0.15s, color 0.15s;
@@ -418,6 +416,7 @@ label.foot-item { cursor: pointer; }
 .prompter-options .row:first-child { padding-top: 8px; }
 .prompter-options .row:last-child { padding-bottom: 8px; }
 .prompter-options .slider-row.bare { max-width: 340px; }
+.prompter-options .theme-swatches { width: 300px; margin-bottom: 0; }
 .modal-actions { display: flex; justify-content: flex-end; }
 .btn-primary {
   border: 0; height: 36px; padding: 0 20px; border-radius: 10px; font-weight: 650; font-size: 13px;
@@ -692,38 +691,45 @@ label.foot-item { cursor: pointer; }
 
 /* ───────── prompter (transparent window, excluded from capture) ───────── */
 
-/* Ink panel whose opacity the user picks; light text with a shadow stays legible over any screen. */
+/*
+ * Colours come from the chosen theme as "r, g, b" triplets set on .prompter:
+ *   --p-panel  panel background (drawn at --panel-alpha)
+ *   --p-fg     text and controls
+ *   --p-glow   text shadow colour (dark for light text, light for dark text)
+ */
 .prompter {
+  --p-panel: 30, 26, 20;
+  --p-fg: 251, 247, 238;
+  --p-glow: 0, 0, 0;
   position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden;
-  border-radius: 14px; color: #fffaf0;
-  background: rgba(30, 26, 20, var(--panel-alpha, 0.45));
-  box-shadow: inset 0 0 0 1px rgba(255, 250, 240, calc(var(--panel-alpha, 0.45) * 0.25));
-  transition: box-shadow 0.2s;
+  border-radius: 14px; color: rgb(var(--p-fg));
+  background: rgba(var(--p-panel), var(--panel-alpha, 0.45));
+  box-shadow: inset 0 0 0 1px rgba(var(--p-fg), calc(var(--panel-alpha, 0.45) * 0.25));
+  transition: box-shadow 0.2s, background 0.2s;
 }
 /* Shows the window edge on hover, so a fully transparent panel can still be found and resized. */
-.prompter:hover { box-shadow: inset 0 0 0 1px rgba(255, 250, 240, 0.4); }
+.prompter:hover { box-shadow: inset 0 0 0 1px rgba(var(--p-fg), 0.4); }
 .prompter-bar {
   height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px 0 8px;
-  background: rgba(30, 26, 20, var(--bar-alpha, 0.6)); border-radius: 14px 14px 0 0;
+  background: rgba(var(--p-panel), var(--bar-alpha, 0.6)); border-radius: 14px 14px 0 0;
   -webkit-app-region: drag; user-select: none; cursor: move;
-  opacity: 0.5; transition: opacity 0.2s;
+  opacity: 0.5; transition: opacity 0.2s, background 0.2s;
 }
-.prompter:hover .prompter-bar { opacity: 1; }
-.prompter-title { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 650; color: rgba(255, 250, 240, 0.85); white-space: nowrap; }
-.prompter-grip { width: 10px; height: 16px; fill: rgba(255, 250, 240, 0.6); }
+.prompter:hover .prompter-bar, .prompter.menu-open .prompter-bar { opacity: 1; }
+.prompter-title { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 650; color: rgba(var(--p-fg), 0.85); white-space: nowrap; overflow: hidden; }
+.prompter-grip { width: 10px; height: 16px; flex: none; fill: rgba(var(--p-fg), 0.6); }
 .prompter-tools { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
 .prompter-tools button {
-  height: 24px; min-width: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: rgba(255, 250, 240, 0.8);
+  height: 24px; min-width: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: rgba(var(--p-fg), 0.8);
   font-size: 12px; font-weight: 650; display: flex; align-items: center; justify-content: center; gap: 4px; transition: background 0.15s, color 0.15s;
 }
-.prompter-tools button:hover { background: rgba(255, 250, 240, 0.14); color: #fffaf0; }
+.prompter-tools button:hover, .prompter-tools button.on { background: rgba(var(--p-fg), 0.14); color: rgb(var(--p-fg)); }
 .prompter-tools svg { width: 13px; height: 13px; }
-.prompter-tools .prompter-opacity { font-variant-numeric: tabular-nums; min-width: 52px; }
-.prompter-tools .prompter-play { background: #fffaf0; color: #2a251e; margin-left: 4px; }
-.prompter-tools .prompter-play:hover { background: #fffaf0; color: #2a251e; filter: brightness(0.92); }
+.prompter-tools .prompter-play { background: rgb(var(--p-fg)); color: rgb(var(--p-panel)); margin-left: 4px; }
+.prompter-tools .prompter-play:hover { background: rgb(var(--p-fg)); color: rgb(var(--p-panel)); filter: brightness(0.9); }
 .prompter-tools .prompter-close:hover { background: var(--red); color: white; }
-.prompter-sep { width: 1px; height: 14px; background: rgba(255, 250, 240, 0.2); margin: 0 4px; }
-.prompter-speed { min-width: 22px; text-align: center; font-size: 11.5px; font-weight: 650; color: #fffaf0; font-variant-numeric: tabular-nums; }
+.prompter-sep { width: 1px; height: 14px; background: rgba(var(--p-fg), 0.2); margin: 0 4px; }
+.prompter-speed { min-width: 22px; text-align: center; font-size: 11.5px; font-weight: 650; color: rgb(var(--p-fg)); font-variant-numeric: tabular-nums; }
 .prompter-body { position: relative; flex: 1; min-height: 0; --line-h: 1.7; }
 .prompter-body > * { font-size: inherit; }
 .prompter-scroll { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: 0 22px; }
@@ -734,27 +740,47 @@ label.foot-item { cursor: pointer; }
 /* Medium weight with generous leading reads more calmly than heavy bold; a light shadow keeps it legible over any screen. */
 .prompter-text {
   white-space: pre-wrap; word-break: break-word; line-height: var(--line-h); font-weight: 500; letter-spacing: 0.03em;
-  color: #fbf7ee; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7), 0 0 1px rgba(0, 0, 0, 0.6);
-  font-feature-settings: "palt" 0;
+  color: rgb(var(--p-fg)); text-shadow: 0 1px 2px rgba(var(--p-glow), 0.7), 0 0 1px rgba(var(--p-glow), 0.6);
 }
-.prompter-end { height: 75%; padding-top: 0.6em; text-align: center; font-size: 13px; color: rgba(255, 250, 240, 0.6); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
+.prompter-end { height: 75%; padding-top: 0.6em; text-align: center; font-size: 13px; color: rgba(var(--p-fg), 0.6); text-shadow: 0 1px 2px rgba(var(--p-glow), 0.8); }
 /* A soft band behind the line being read, with a small vermilion marker on the left. */
-.prompter-line { position: absolute; left: 0; right: 0; top: calc(var(--read-line) - var(--line-h) / 2 * 1em); height: calc(var(--line-h) * 1em); background: rgba(255, 250, 240, 0.1); pointer-events: none; }
+.prompter-line { position: absolute; left: 0; right: 0; top: calc(var(--read-line) - var(--line-h) / 2 * 1em); height: calc(var(--line-h) * 1em); background: rgba(var(--p-fg), 0.1); pointer-events: none; }
 .prompter.clear .prompter-line { background: transparent; }
 .prompter-line::before {
   content: ""; position: absolute; left: 0; top: calc(50% - 7px); border: 7px solid transparent; border-left: 9px solid var(--red);
 }
 .prompter-status:empty { display: none; }
 .prompter-status {
-  position: absolute; right: 26px; bottom: 8px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; color: #fffaf0;
-  background: rgba(30, 26, 20, 0.75); pointer-events: none;
+  position: absolute; right: 26px; bottom: 8px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; color: rgb(var(--p-fg));
+  background: rgba(var(--p-panel), 0.8); pointer-events: none;
 }
 .prompter-resize {
   position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; display: grid; place-items: center;
   cursor: nwse-resize; -webkit-app-region: no-drag; opacity: 0.45; transition: opacity 0.2s; touch-action: none;
 }
 .prompter:hover .prompter-resize { opacity: 1; }
-.prompter-resize svg { width: 12px; height: 12px; fill: none; stroke: #fffaf0; stroke-width: 1.5; stroke-linecap: round; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.8)); }
+.prompter-resize svg { width: 12px; height: 12px; fill: none; stroke: rgb(var(--p-fg)); stroke-width: 1.5; stroke-linecap: round; filter: drop-shadow(0 1px 1px rgba(var(--p-glow), 0.8)); }
+
+/* Appearance popover: theme swatches and opacity, opened from the title bar. */
+.prompter-menu {
+  position: absolute; top: 40px; right: 8px; z-index: 5; width: 232px; padding: 12px; border-radius: 12px;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--line-2);
+  box-shadow: 0 10px 30px rgba(20, 16, 10, 0.35); -webkit-app-region: no-drag; animation: menu-down 0.14s var(--ease);
+}
+.prompter-menu-label { font-size: 11.5px; font-weight: 600; color: var(--faint); margin-bottom: 8px; }
+.prompter-menu .slider-row { margin-top: 2px; }
+.theme-swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+.theme-swatch {
+  border: 0; padding: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  font-size: 11px; color: var(--muted); cursor: pointer;
+}
+.theme-swatch i {
+  width: 100%; height: 30px; border-radius: 8px; display: grid; place-items: center; font-style: normal; font-size: 14px; font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--line-2); transition: box-shadow 0.15s;
+}
+.theme-swatch:hover i { box-shadow: inset 0 0 0 1px rgba(90, 76, 52, 0.4); }
+.theme-swatch.on { color: var(--text); font-weight: 650; }
+.theme-swatch.on i { box-shadow: 0 0 0 2px var(--accent); }
 
 /* ───────── cursor overlay ───────── */
 

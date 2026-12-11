@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { PROMPTER_FONT, type PrompterSettings } from '../../shared/types'
 import { Slider, Toggle } from './chrome'
+import { IconClose } from './icons'
+import { ThemeSwatches } from './ThemeSwatches'
 
 /** Characters, ignoring whitespace; Chinese scripts are counted per character, not per word. */
 export function scriptLength(text: string): number {
@@ -61,7 +63,7 @@ export function PrompterEditor({
             <h2>提词器</h2>
             <p className="modal-sub">录制时以悬浮窗显示在屏幕左侧（可拖动），只有你看得到，不会被录进视频</p>
           </div>
-          <button type="button" className="icon-btn" onClick={close} aria-label="关闭">×</button>
+          <button type="button" className="icon-btn" onClick={close} aria-label="关闭"><IconClose /></button>
         </div>
         {!captureExclusion && (
           <div className="banner warn" role="status">
@@ -102,6 +104,10 @@ export function PrompterEditor({
               <small>0 为手动，用滚轮翻页</small>
             </span>
             <Slider label="滚动速度" showLabel={false} value={prompter.speed} onChange={(speed) => save({ speed })} />
+          </div>
+          <div className="row">
+            <span className="row-label">主题</span>
+            <ThemeSwatches value={prompter.theme ?? 'ink'} onChange={(theme) => save({ theme })} />
           </div>
           <div className="row">
             <span className="row-label">

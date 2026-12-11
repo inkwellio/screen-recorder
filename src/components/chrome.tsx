@@ -11,7 +11,7 @@ export function TitleBar({ title, back = false, gear = false }: { title: string;
             <IconBack />
           </button>
         ) : (
-          <span className="logo-mark" aria-hidden><i /></span>
+          <img className="logo-mark" src="./icon.png" alt="" aria-hidden="true" draggable={false} />
         )}
         <span className="titlebar-name">{brand}</span>
         {crumb && (
