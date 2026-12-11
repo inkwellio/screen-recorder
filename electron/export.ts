@@ -33,7 +33,9 @@ export function startExport(options: {
   fps?: number
   chroma444?: boolean
   micDenoise?: { streamIndex: number; level: DenoiseLevel; noiseFloorDb?: number } | null
-  shorts?: { width: number; height: number } & ShortsOptions
+  shorts?: { width: number; height: number } & ShortsOptions & { follow?: { commandsFile: string; startX: number } }
+  /** Working directory for ffmpeg (relative files named in filters, e.g. the follow track). */
+  cwd?: string
   durationSec: number
   onProgress: (progress: number) => void
   log: (line: string) => void
@@ -49,7 +51,7 @@ export function startExport(options: {
     shorts: options.shorts,
   })
   options.log(`export ${args.join(' ')}`)
-  const proc = spawn(options.ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  const proc = spawn(options.ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, cwd: options.cwd })
   let cancelled = false
   let stderr = ''
   proc.stderr.on('data', (buf: Buffer) => {

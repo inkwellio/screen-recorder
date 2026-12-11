@@ -38,8 +38,9 @@ import type {
   RegionRect,
   Settings,
 } from '../shared/types'
-import { type DenoiseLevel, type ShortsOptions, defaultPrompterBounds, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
+import { type DenoiseLevel, type ShortsOptions, defaultPrompterBounds, shortsCrop, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
 import { autoQuality, type MachineProfile } from '../shared/quality'
+import { followCommands, followTrack, mapCursorSamples, type CursorPath, type SegmentTiming } from '../shared/cursorPath'
 import { detectMachine, gpuNameFrom, machineFingerprint } from './machine'
 
 registerMediaScheme()
@@ -110,6 +111,12 @@ let session: {
   backend: string | null
   /** Frame rate, chroma and camera cap chosen for the first segment and reused for the rest. */
   quality: { fps: number; chroma444: boolean; cameraMaxPixels: number } | null
+  /** Captured screen area in physical pixels (screen / region only); the cursor path is relative to it. */
+  captureRect: { x: number; y: number; width: number; height: number } | null
+  /** Raw cursor samples, flat [wallMs, x, y, …] in physical screen pixels, taken while recording. */
+  cursorSamples: number[]
+  /** Wall-clock time each segment's capture was asked to stop, in segment order. */
+  segmentStops: number[]
 } | null = null
 
 function log(line: string): void {
@@ -531,6 +538,10 @@ async function startSegment(): Promise<void> {
       encode = live
       session!.segments.push(output)
       session!.backend = attempt.backend
+      // Screen and region captures map 1:1 to screen pixels, so the cursor path can be placed on the video.
+      if (!session!.captureRect && geo && !cameraOnly && state.draft.mode !== 'window') {
+        session!.captureRect = { x: geo.absoluteX, y: geo.absoluteY, width: geo.width, height: geo.height }
+      }
       if (lastBackend !== attempt.backend) {
         lastBackend = attempt.backend
         persist()
@@ -742,16 +753,34 @@ function closeBar(): void {
   barWindow = closeWindow(barWindow)
 }
 
+/** Cursor samples are kept at most this often (ms); clicks are always kept. */
+const CURSOR_SAMPLE_MS = 33
+
+/**
+ * Starts the cursor tracker for the whole recording: it feeds the click-effect overlay (when that
+ * option is on) and records the cursor path used by "follow the mouse" Shorts.
+ */
 function showCursor(): void {
-  if (!state.draft.cursorEffects) return
-  cursorWindow = createCursorWindow(activeDisplay()?.bounds ?? virtualBounds())
+  if (state.draft.cursorEffects) cursorWindow = createCursorWindow(activeDisplay()?.bounds ?? virtualBounds())
+  const recordPath = Boolean(session?.captureRect)
+  if (!cursorWindow && !recordPath) return
+  let lastSample = 0
   cursorCtl = startCursorTracker({
     platform: process.platform,
     helperPath,
     emit: (event) => {
-      if (cursorWindow && !cursorWindow.isDestroyed()) cursorWindow.webContents.send('cursor', event)
+      if (cursorWindow && !cursorWindow.isDestroyed()) {
+        const dip = typeof screen.screenToDipPoint === 'function' ? screen.screenToDipPoint({ x: event.x, y: event.y }) : event
+        cursorWindow.webContents.send('cursor', { ...event, x: dip.x, y: dip.y })
+      }
+      if (!recordPath || !session || state.recording.status !== 'recording') return
+      const now = Date.now()
+      if (event.type === 'move' && now - lastSample < CURSOR_SAMPLE_MS) return
+      lastSample = now
+      session.cursorSamples.push(now, event.x, event.y)
     },
-    toDip: (x, y) => (typeof screen.screenToDipPoint === 'function' ? screen.screenToDipPoint({ x, y }) : { x, y }),
+    // Keep physical pixels: the overlay converts for itself, the path needs screen pixels.
+    toDip: (x, y) => ({ x, y }),
   })
 }
 
@@ -860,6 +889,9 @@ async function finishCountdown(): Promise<void> {
     micVolume: state.draft.micVolume,
     backend: null,
     quality: null,
+    captureRect: null,
+    cursorSamples: [],
+    segmentStops: [],
   }
   sessionLocked = false
   elapsedBase = 0
@@ -900,13 +932,20 @@ async function cancelCountdown(): Promise<void> {
   broadcast()
 }
 
+/** Stops the running segment's capture, noting when, so the cursor path can be aligned to it. */
+async function stopEncode(): Promise<void> {
+  if (!encode) return
+  session?.segmentStops.push(Date.now())
+  await encode.stop()
+  encode = null
+}
+
 async function pauseRecording(): Promise<void> {
   if (state.recording.status !== 'recording') return
   elapsedBase = currentElapsed()
   segmentStartedAt = 0
   stopTicks()
-  await encode?.stop()
-  encode = null
+  await stopEncode()
   stopPump()
   state.recording.status = 'paused'
   state.recording.paused = true
@@ -935,10 +974,76 @@ async function rotateSegment(): Promise<void> {
   const elapsed = currentElapsed()
   elapsedBase = elapsed
   segmentStartedAt = 0
-  await encode?.stop()
-  encode = null
+  await stopEncode()
   stopPump()
   await startSegment()
+}
+
+/** Name of the follow-the-mouse crop commands, written next to the preview (ffmpeg runs there). */
+const FOLLOW_COMMANDS_FILE = 'shorts-follow.cmd'
+
+function readCursorPath(result: RecordingResult): CursorPath | null {
+  if (!result.hasCursorPath) return null
+  try {
+    return JSON.parse(fs.readFileSync(cursorPathFile(result.previewPath), 'utf8')) as CursorPath
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Shorts framing for an export. "Follow" turns the cursor path into a crop track and writes it as
+ * an ffmpeg sendcmd script; without a path it falls back to a centred crop.
+ */
+function shortsExportOptions(result: RecordingResult, requested: ShortsOptions | undefined) {
+  const mode: ShortsOptions['mode'] = requested?.mode === 'fit' || requested?.mode === 'follow' ? requested.mode : 'crop'
+  const position = Math.min(1, Math.max(0, Number(requested?.position ?? 0.5) || 0))
+  const base = { width: result.width, height: result.height, position }
+  if (mode !== 'follow') return { ...base, mode }
+  const cursor = readCursorPath(result)
+  if (!cursor) {
+    log('follow: no cursor path, falling back to a centred crop')
+    return { ...base, mode: 'crop' as const, position: 0.5 }
+  }
+  const crop = shortsCrop(result.width, result.height, 0.5)
+  const track = followTrack(cursor, { cropWidth: crop.width, durationSec: result.durationSec })
+  fs.writeFileSync(path.join(path.dirname(result.previewPath), FOLLOW_COMMANDS_FILE), followCommands(track))
+  return { ...base, mode, follow: { commandsFile: FOLLOW_COMMANDS_FILE, startX: track[0] ?? crop.x } }
+}
+
+/** Where a recording's cursor path is stored: next to its preview. */
+function cursorPathFile(previewPath: string): string {
+  return path.join(path.dirname(previewPath), 'cursor.json')
+}
+
+/**
+ * Places the recorded cursor samples on the preview's timeline and saves them. Needs each
+ * segment's real length, so it runs before the segments are deleted. Returns whether a path exists.
+ */
+async function saveCursorPath(
+  current: NonNullable<typeof session>,
+  info: { width: number; height: number },
+  previewPath: string,
+): Promise<boolean> {
+  try {
+    if (!current.captureRect || current.cursorSamples.length < 3) return false
+    if (current.segmentStops.length !== current.segments.length) {
+      log(`cursor path skipped: ${current.segments.length} segments, ${current.segmentStops.length} stop times`)
+      return false
+    }
+    const timings: SegmentTiming[] = []
+    for (const [index, segment] of current.segments.entries()) {
+      timings.push({ stopWallMs: current.segmentStops[index], durationSec: (await probeMedia(ffprobeBin, segment)).durationSec })
+    }
+    const cursorPath = mapCursorSamples(current.cursorSamples, timings, current.captureRect, { width: info.width, height: info.height })
+    if (!cursorPath.samples.length) return false
+    fs.writeFileSync(cursorPathFile(previewPath), JSON.stringify(cursorPath))
+    log(`cursor path: ${cursorPath.samples.length / 3} samples`)
+    return true
+  } catch (error) {
+    log(`cursor path failed ${error instanceof Error ? error.message : String(error)}`)
+    return false
+  }
 }
 
 async function stopRecording(): Promise<void> {
@@ -948,8 +1053,7 @@ async function stopRecording(): Promise<void> {
   state.recording.elapsedMs = elapsedBase
   broadcast()
   stopTicks()
-  await encode?.stop()
-  encode = null
+  await stopEncode()
   stopPump()
   closeCursor()
   closeBar()
@@ -967,6 +1071,7 @@ async function stopRecording(): Promise<void> {
     const previewPath = path.join(current.dir, 'preview.mp4')
     await remuxPreview(ffmpegBin, current.segments, previewPath)
     const info = await probeMedia(ffprobeBin, previewPath)
+    const hasCursorPath = await saveCursorPath(current, info, previewPath)
     // The preview now holds everything; the raw segments would only double the disk use.
     dropSegments(current.segments, current.dir, log)
     releaseResult()
@@ -986,6 +1091,7 @@ async function stopRecording(): Promise<void> {
       hasSystemAudio: current.hasSystem && info.audioStreams > 0,
       hasMicAudio: current.hasMic && info.audioStreams > (current.hasSystem ? 1 : 0),
       createdAt: new Date().toISOString(),
+      hasCursorPath,
     }
     state.result = result
     state.view = 'export'
@@ -1175,14 +1281,8 @@ function registerIpc(): void {
       hasAudio: result.hasSystemAudio || result.hasMicAudio,
       fps: result.fps,
       chroma444: result.chroma444,
-      shorts: preset === 'shorts'
-        ? {
-            width: result.width,
-            height: result.height,
-            mode: shorts?.mode === 'fit' ? 'fit' : 'crop',
-            position: Math.min(1, Math.max(0, Number(shorts?.position ?? 0.5) || 0)),
-          }
-        : undefined,
+      shorts: preset === 'shorts' ? shortsExportOptions(result, shorts) : undefined,
+      cwd: path.dirname(result.previewPath),
       micDenoise: await exportMicDenoise(result),
       durationSec: result.durationSec,
       onProgress: (progress) => {
@@ -1228,6 +1328,7 @@ function registerIpc(): void {
     // A query string defeats the media cache, since the same file name is reused for each clip.
     return `${mediaUrl(output)}?t=${Date.now()}`
   })
+  ipcMain.handle('export:cursor-path', () => (state.result ? readCursorPath(state.result) : null))
   ipcMain.handle('export:cancel', async () => {
     // The export:start handler records the outcome and broadcasts it.
     await exportJob?.cancel()

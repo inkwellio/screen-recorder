@@ -9,8 +9,8 @@ export type ExportPreset = 'high' | 'source' | 'shorts'
 
 /** How a landscape recording becomes a 9:16 Short. */
 export interface ShortsOptions {
-  /** 'crop' keeps a vertical slice; 'fit' keeps the whole frame over a blurred fill. */
-  mode: 'crop' | 'fit'
+  /** 'crop' keeps a vertical slice; 'follow' slides it after the mouse; 'fit' keeps the whole frame over a blurred fill. */
+  mode: 'crop' | 'follow' | 'fit'
   /** Horizontal position of the crop window, 0 (left edge) … 1 (right edge). */
   position: number
 }
@@ -218,6 +218,8 @@ export interface RecordingResult {
   hasSystemAudio: boolean
   hasMicAudio: boolean
   createdAt: string
+  /** A cursor path was recorded (screen / region recordings), so Shorts can follow the mouse. */
+  hasCursorPath?: boolean
   /** Codec of the master, e.g. 'h264' or 'hevc'. */
   videoCodec: string
   /** The master keeps full 4:4:4 chroma. */

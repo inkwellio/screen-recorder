@@ -10,6 +10,7 @@ import type {
   Settings,
   WindowInfo,
 } from './types'
+import type { CursorPath } from './cursorPath'
 
 export interface LightRecBridge {
   getState: () => Promise<AppState>
@@ -33,6 +34,8 @@ export interface LightRecBridge {
   cancelCountdown: () => Promise<void>
   exportVideo: (preset: ExportPreset, shorts?: ShortsOptions) => Promise<void>
   cancelExport: () => Promise<void>
+  /** The current recording's cursor path, for previewing the follow-the-mouse Short. */
+  cursorPath: () => Promise<CursorPath | null>
   /** URL of an A/B clip of the mic track from `start` (seconds); level 'off' gives the raw clip. */
   denoiseClip: (start: number, level: DenoiseLevel) => Promise<string | null>
   revealPath: (target: string) => Promise<void>

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { LightRecBridge } from '../shared/bridge'
+import type { CursorPath } from '../shared/cursorPath'
 import type { AppState, CursorEvent, DenoiseLevel, ShortsOptions, DraftConfig, ExportPreset, RegionInit, RegionRect, Settings, WindowInfo } from '../shared/types'
 
 function listen<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -32,6 +33,7 @@ const api: LightRecBridge = {
   cancelCountdown: (): Promise<void> => ipcRenderer.invoke('countdown:cancel'),
   exportVideo: (preset: ExportPreset, shorts?: ShortsOptions): Promise<void> => ipcRenderer.invoke('export:start', preset, shorts),
   cancelExport: (): Promise<void> => ipcRenderer.invoke('export:cancel'),
+  cursorPath: (): Promise<CursorPath | null> => ipcRenderer.invoke('export:cursor-path'),
   denoiseClip: (start: number, level: DenoiseLevel): Promise<string | null> => ipcRenderer.invoke('export:denoise-clip', { start, level }),
   revealPath: (target: string): Promise<void> => ipcRenderer.invoke('shell:reveal', target),
   backToSetup: (): Promise<void> => ipcRenderer.invoke('nav:setup'),
