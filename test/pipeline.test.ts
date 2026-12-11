@@ -7,6 +7,8 @@ import { describe, it } from 'node:test'
 import { resolveFfmpeg, resolveFfprobe } from '../electron/binaries'
 import { remuxPreview } from '../electron/engine'
 import { startExport } from '../electron/export'
+import { followCommands, followTrack, followXAt } from '../shared/cursorPath'
+import { shortsCrop } from '../shared/types'
 import { probeMedia } from '../electron/media-info'
 import { buildDenoisePreviewArgs, buildExportArgs, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
 
@@ -18,9 +20,9 @@ function withDuration(args: string[], seconds: number): string[] {
   return [...args.slice(0, -1), '-t', String(seconds), args[args.length - 1]]
 }
 
-function run(args: string[]): Promise<{ code: number | null; stderr: string }> {
+function run(args: string[], cwd?: string): Promise<{ code: number | null; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] })
+    const child = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'], cwd })
     let stderr = ''
     child.stderr.on('data', (buf: Buffer) => {
       stderr += buf.toString()
@@ -242,5 +244,44 @@ describe('ffmpeg pipeline', () => {
       assert.equal(info.colorRange, 'tv')
       assert.equal(info.audioStreams, 2)
     }
+  })
+  it('exports a follow-the-mouse Short whose crop ends where the track says', async () => {
+    const master = path.join(outDir, 'master-follow.mp4')
+    const recorded = await run(withDuration(buildRecordArgs({ ...base(master, false), pip: null, audio: { type: 'none' }, video: { type: 'lavfi', spec: 'testsrc2=size=1280x720:rate=30' } }), 3))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    // Cursor glides from the left edge to the right edge.
+    const cursor = { width: 1280, height: 720, samples: [0, 100, 360, 1, 100, 360, 2, 1200, 360, 3, 1200, 360] }
+    const crop = shortsCrop(1280, 720, 0.5)
+    const track = followTrack(cursor, { cropWidth: crop.width, durationSec: 3 })
+    fs.writeFileSync(path.join(outDir, 'follow.cmd'), followCommands(track))
+    assert.ok(track[0] < track[track.length - 1], 'track moves right')
+
+    const output = path.join(outDir, 'short-follow.mp4')
+    const exported = await run(buildExportArgs({
+      input: master, output, preset: 'shorts', hasAudio: false, fps: 30,
+      shorts: { width: 1280, height: 720, mode: 'follow', position: 0.5, follow: { commandsFile: 'follow.cmd', startX: track[0] } },
+    }), outDir)
+    assert.equal(exported.code, 0, exported.stderr.slice(-1500))
+    const info = await probeMedia(ffprobe, output)
+    assert.deepEqual([info.width, info.height], [1080, 1920])
+
+    // Compare the output frame at 2.9 s with crops of the master: it must match where the track puts
+    // the window at that moment (±1 frame of timestamp rounding), and clearly not where it started.
+    const t = 2.9
+    const psnrAt = (x: number) => new Promise<number>((resolve) => {
+      const graph = `[1:v]crop=${crop.width}:${crop.height}:${x}:0,scale=1080:1920:in_range=full:out_range=tv:flags=lanczos,setsar=1,format=yuv420p[ref];[0:v][ref]psnr`
+      const child = spawn(ffmpeg, ['-hide_banner', '-ss', String(t), '-i', output, '-ss', String(t), '-i', master, '-frames:v', '1', '-filter_complex', graph, '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] })
+      let text = ''
+      child.stderr.on('data', (buf: Buffer) => { text += buf.toString() })
+      child.on('close', () => {
+        const value = /average:(inf|[\d.]+)/.exec(text)?.[1]
+        resolve(value === 'inf' ? 99 : Number(value))
+      })
+    })
+    const expected = followXAt(track, t)
+    const nearTrack = Math.max(...(await Promise.all([followXAt(track, t - 1 / 30), expected, followXAt(track, t + 1 / 30)].map(psnrAt))))
+    const atStart = await psnrAt(track[0])
+    assert.ok(nearTrack > 30, `frame at ${t}s does not match the track position ${expected} (PSNR ${nearTrack})`)
+    assert.ok(nearTrack - atStart > 10, `frame still looks like the start position (track ${nearTrack} vs start ${atStart})`)
   })
 })

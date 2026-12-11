@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { SHORTS_MAX_SECONDS, shortsCrop, type ShortsOptions } from '../../shared/types'
 import { Segmented } from './chrome'
 import { formatPlayer } from '../lib/format'
+import { followXAt } from '../../shared/cursorPath'
 
 /** Where the video is drawn inside a box with object-fit: contain. */
 function containRect(boxWidth: number, boxHeight: number, width: number, height: number) {
@@ -18,13 +19,33 @@ export function ShortsCropOverlay({
   height,
   options,
   onChange,
+  track,
+  video,
 }: {
   width: number
   height: number
   options: ShortsOptions
   onChange: (next: ShortsOptions) => void
+  /** Follow-the-mouse crop track (left edge per 1/30 s), when the recording has a cursor path. */
+  track?: Int32Array | null
+  /** The preview video, read every frame in follow mode. */
+  video?: () => HTMLVideoElement | null
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
+  const following = options.mode === 'follow' && Boolean(track?.length)
+  const [followX, setFollowX] = useState<number | null>(null)
+
+  // Follow mode: place the frame where the export will put it at the video's current time.
+  useEffect(() => {
+    if (!following || !track) return undefined
+    let frame = 0
+    const step = () => {
+      setFollowX(followXAt(track, video?.()?.currentTime ?? 0))
+      frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [following, track, video])
   const drag = useRef<{ startX: number; startPosition: number } | null>(null)
   const [box, setBox] = useState({ width: 0, height: 0 })
 
@@ -36,7 +57,8 @@ export function ShortsCropOverlay({
     return () => observer.disconnect()
   }, [])
 
-  const crop = shortsCrop(width, height, options.position)
+  const base = shortsCrop(width, height, options.position)
+  const crop = following && followX !== null ? { ...base, x: followX } : base
   const fit = containRect(box.width, box.height, width, height)
   const travel = (width - crop.width) * fit.scale
 
@@ -65,7 +87,7 @@ export function ShortsCropOverlay({
 
   return (
     <div ref={boxRef} className="shorts-overlay">
-      {box.width > 0 && options.mode === 'crop' && (
+      {box.width > 0 && (options.mode === 'crop' || following) && (
         // Only the handle drags; clicks inside the frame still reach the video (play / pause).
         <div
           className="shorts-frame"
@@ -76,8 +98,8 @@ export function ShortsCropOverlay({
             height: crop.height * fit.scale,
           }}
         >
-          <span className="shorts-frame-tag">9:16</span>
-          <span
+          <span className="shorts-frame-tag">{following ? '9:16 · 跟随鼠标' : '9:16'}</span>
+          {!following && <span
             className="shorts-frame-grip"
             role="slider"
             aria-label="竖屏画面位置"
@@ -89,7 +111,7 @@ export function ShortsCropOverlay({
             onClick={(event) => event.stopPropagation()}
           >
             ⇆
-          </span>
+          </span>}
         </div>
       )}
       {box.width > 0 && options.mode === 'fit' && <span className="shorts-fit-note">完整画面居中，上下用模糊背景填充</span>}
@@ -104,12 +126,14 @@ export function ShortsPanel({
   durationSec,
   options,
   onChange,
+  hasCursorPath,
 }: {
   width: number
   height: number
   durationSec: number
   options: ShortsOptions
   onChange: (next: ShortsOptions) => void
+  hasCursorPath: boolean
 }) {
   const crop = shortsCrop(width, height, options.position)
   const positions: Array<{ label: string; value: number }> = [
@@ -126,7 +150,11 @@ export function ShortsPanel({
           label="Shorts 构图"
           value={options.mode}
           onChange={(mode) => onChange({ ...options, mode })}
-          options={[{ id: 'crop', label: '裁切画面' }, { id: 'fit', label: '完整画面' }]}
+          options={[
+            { id: 'crop', label: '裁切画面' },
+            ...(hasCursorPath ? [{ id: 'follow' as const, label: '跟随鼠标' }] : []),
+            { id: 'fit', label: '完整画面' },
+          ]}
         />
       </div>
       {options.mode === 'crop' && (
@@ -149,8 +177,14 @@ export function ShortsPanel({
           </div>
         </div>
       )}
-      <p className={options.mode === 'crop' && crop.upscale > 1.5 ? 'shorts-note warn' : 'shorts-note'}>
-        {options.mode === 'crop'
+      {options.mode === 'follow' && (
+        <p className="shorts-note">竖框按录制时的鼠标位置自动左右移动：鼠标在中间时不动，靠近边缘时平滑跟过去。播放预览可以看到效果。</p>
+      )}
+      {!hasCursorPath && (
+        <p className="shorts-note">这段录像没有鼠标轨迹（窗口模式或旧录像），不能跟随鼠标。</p>
+      )}
+      <p className={options.mode !== 'fit' && crop.upscale > 1.5 ? 'shorts-note warn' : 'shorts-note'}>
+        {options.mode !== 'fit'
           ? `从源画面裁出 ${crop.width}×${crop.height}，放大 ${crop.upscale.toFixed(2)} 倍到 1080×1920${crop.upscale > 1.5 ? '，会变得偏糊；录制时用更高分辨率或更窄的区域效果更好' : ''}`
           : '整幅画面缩放到 1080 宽，文字会比横屏版小'}
       </p>

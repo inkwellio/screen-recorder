@@ -479,7 +479,7 @@ export function buildExportArgs(options: {
   preset: 'high' | 'source' | 'shorts'
   hasAudio: boolean
   /** Required for 'shorts': the master's size and how to frame it. */
-  shorts?: { width: number; height: number } & ShortsOptions
+  shorts?: { width: number; height: number } & ShortsOptions & { follow?: { commandsFile: string; startX: number } }
   /** Frame rate of the master; the YouTube presets cap it at 60. */
   fps?: number
   /** The master is 4:4:4; the near-lossless preset keeps it, the YouTube preset converts to 4:2:0. */
@@ -527,10 +527,15 @@ export function buildExportArgs(options: {
  * crop: a vertical slice at the chosen horizontal position, scaled up.
  * fit:  the whole frame centred, over a blurred, slightly darkened copy that fills the rest.
  */
-export function shortsFilter(options: { width: number; height: number } & ShortsOptions): string {
+export function shortsFilter(options: { width: number; height: number } & ShortsOptions & { follow?: { commandsFile: string; startX: number } }): string {
   const { width: W, height: H } = SHORTS_SIZE
   const range = 'in_range=full:out_range=tv'
-  if (options.mode === 'crop') {
+  if (options.mode === 'follow' && options.follow) {
+    // sendcmd moves the crop window along the precomputed track (file relative to ffmpeg's cwd).
+    const crop = shortsCrop(options.width, options.height, 0.5)
+    return `sendcmd=f=${options.follow.commandsFile},crop=${crop.width}:${crop.height}:${options.follow.startX}:${crop.y},scale=${W}:${H}:${range}:flags=lanczos,setsar=1,format=yuv420p`
+  }
+  if (options.mode === 'crop' || options.mode === 'follow') {
     const crop = shortsCrop(options.width, options.height, options.position)
     return `crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},scale=${W}:${H}:${range}:flags=lanczos,setsar=1,format=yuv420p`
   }

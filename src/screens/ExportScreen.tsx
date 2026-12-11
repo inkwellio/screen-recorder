@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { DENOISE_LEVELS, SHORTS_SIZE, type AppState, type ExportPreset, type ShortsOptions } from '../../shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DENOISE_LEVELS, SHORTS_SIZE, shortsCrop, type AppState, type ExportPreset, type ShortsOptions } from '../../shared/types'
 import { Banner } from '../components/chrome'
 import { DenoiseControl } from '../components/DenoiseControl'
 import { ShortsCropOverlay, ShortsPanel } from '../components/ShortsFraming'
+import { followTrack, type CursorPath } from '../../shared/cursorPath'
 import { IconCheck, IconExport, IconFolder, IconPause, IconPlay } from '../components/icons'
 import { formatBytes, formatPlayer, resolutionDetail } from '../lib/format'
 
@@ -21,6 +22,22 @@ export function ExportScreen({ state }: { state: AppState }) {
   const [progress, setProgress] = useState(state.exportJob.progress)
   const [unplayable, setUnplayable] = useState(false)
   const [shorts, setShorts] = useState<ShortsOptions>({ mode: 'crop', position: 0.5 })
+  const [cursorPath, setCursorPath] = useState<CursorPath | null>(null)
+  // Stable, so the follow preview loop is not restarted on every render.
+  const getVideo = useCallback(() => videoRef.current, [])
+  const result0 = state.result
+
+  useEffect(() => {
+    setCursorPath(null)
+    if (!result0?.hasCursorPath) return
+    void window.lightrec.cursorPath().then(setCursorPath)
+  }, [result0?.previewPath, result0?.hasCursorPath])
+
+  // The same track the export will use, so the preview frame moves exactly like the Short.
+  const track = useMemo(() => {
+    if (!cursorPath || !result0) return null
+    return followTrack(cursorPath, { cropWidth: shortsCrop(result0.width, result0.height, 0.5).width, durationSec: result0.durationSec })
+  }, [cursorPath, result0])
 
   useEffect(() => window.lightrec.onExportProgress(setProgress), [])
   useEffect(() => setProgress(state.exportJob.progress), [state.exportJob.progress])
@@ -67,7 +84,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             </button>
           )}
           <span className="stage-name">{result.filename}</span>
-          {preset === 'shorts' && !unplayable && <ShortsCropOverlay width={result.width} height={result.height} options={shorts} onChange={setShorts} />}
+          {preset === 'shorts' && !unplayable && <ShortsCropOverlay width={result.width} height={result.height} options={shorts} onChange={setShorts} track={track} video={getVideo} />}
           {unplayable && (
             <span className="stage-msg">
               {result.chroma444 ? '4:4:4' : result.videoCodec.toUpperCase()} 母版无法在应用内预览，不影响录像本身，导出后可用播放器查看
@@ -134,7 +151,7 @@ export function ExportScreen({ state }: { state: AppState }) {
           ))}
         </div>
         {preset === 'shorts' && (
-          <ShortsPanel width={result.width} height={result.height} durationSec={result.durationSec} options={shorts} onChange={setShorts} />
+          <ShortsPanel width={result.width} height={result.height} durationSec={result.durationSec} options={shorts} onChange={setShorts} hasCursorPath={Boolean(result.hasCursorPath && track?.length)} />
         )}
         {result.hasMicAudio && (
           <DenoiseControl
