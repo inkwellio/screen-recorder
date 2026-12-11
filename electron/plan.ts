@@ -88,9 +88,42 @@ function dshowCameraOptions(fps: number, mode: CameraMode | null | undefined, qu
   return opts
 }
 
+/** Rounds a size down to an even number of at least 2 (4:2:0 needs even dimensions). Not for coordinates. */
 export function even(n: number): number {
   const v = Math.max(2, Math.floor(n))
   return v - (v % 2)
+}
+
+type Rect = { x: number; y: number; width: number; height: number }
+
+/**
+ * The capture rectangle in physical pixels, clamped to its display. Offsets stay exact
+ * (gdigrab and ddagrab take any coordinate, and a display usually starts at 0); only the
+ * size is rounded down to even, so the area can never extend past the screen edge.
+ */
+export function captureRect(display: Rect, area: Rect): {
+  absoluteX: number
+  absoluteY: number
+  relativeX: number
+  relativeY: number
+  width: number
+  height: number
+} {
+  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+  const displayRight = display.x + display.width
+  const displayBottom = display.y + display.height
+  const left = clamp(Math.round(area.x), display.x, displayRight - 2)
+  const top = clamp(Math.round(area.y), display.y, displayBottom - 2)
+  const right = clamp(Math.round(area.x + area.width), left + 2, displayRight)
+  const bottom = clamp(Math.round(area.y + area.height), top + 2, displayBottom)
+  return {
+    absoluteX: left,
+    absoluteY: top,
+    relativeX: left - display.x,
+    relativeY: top - display.y,
+    width: even(right - left),
+    height: even(bottom - top),
+  }
 }
 
 export function volumeUnit(percent: number): string {

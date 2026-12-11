@@ -13,8 +13,17 @@ export interface Persisted {
 }
 
 export function defaultSaveDir(platform: string, videosDir: string): string {
-  if (platform === 'win32') return 'D:\Videos\LightRec'
+  if (platform === 'win32') return 'D:\\Videos\\LightRec'
   return path.join(videosDir, 'LightRec')
+}
+
+/**
+ * Earlier builds wrote the default as 'D:\Videos\LightRec' in source, which JavaScript reads
+ * as 'D:VideosLightRec' (a drive-relative path, i.e. D:\VideosLightRec). Restore the intended folder.
+ */
+export function repairSaveDir(saveDir: string, platform: string, videosDir: string): string {
+  if (platform === 'win32' && saveDir === 'D:VideosLightRec') return defaultSaveDir(platform, videosDir)
+  return saveDir
 }
 
 export function loadPersisted(file: string, platform: string, videosDir: string): Persisted {
@@ -33,13 +42,15 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
   }
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Persisted>
+    const settings = {
+      ...base.settings,
+      ...raw.settings,
+      hotkeys: { ...base.settings.hotkeys, ...raw.settings?.hotkeys },
+      prompter: { ...base.settings.prompter, ...raw.settings?.prompter },
+    }
+    settings.saveDir = repairSaveDir(settings.saveDir, platform, videosDir)
     return {
-      settings: {
-        ...base.settings,
-        ...raw.settings,
-        hotkeys: { ...base.settings.hotkeys, ...raw.settings?.hotkeys },
-        prompter: { ...base.settings.prompter, ...raw.settings?.prompter },
-      },
+      settings,
       draft: { ...base.draft, ...raw.draft },
       lastBackend: typeof raw.lastBackend === 'string' ? raw.lastBackend : null,
       machine: raw.machine && typeof raw.machine === 'object' && typeof raw.machine.fingerprint === 'string' ? raw.machine : null,

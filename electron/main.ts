@@ -12,7 +12,7 @@ import { compactError, LiveEncode, remuxPreview } from './engine'
 import { startExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { even, type CameraMode } from './plan'
+import { captureRect, even, type CameraMode } from './plan'
 import { dropSegments, purgeStaleSessions, removeDir, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted } from './store'
 import {
@@ -351,18 +351,7 @@ function geometry(): {
   const dip = state.draft.cameraOnly || state.draft.mode === 'screen' || state.draft.mode === 'window' || !state.draft.region
     ? display.bounds
     : { x: state.draft.region.x, y: state.draft.region.y, width: state.draft.region.width, height: state.draft.region.height }
-  const phys = toPhysical(dip)
-  const origin = toPhysical(display.bounds)
-  return {
-    display,
-    outputIndex,
-    absoluteX: even(phys.x),
-    absoluteY: even(phys.y),
-    relativeX: Math.max(0, even(phys.x - origin.x)),
-    relativeY: Math.max(0, even(phys.y - origin.y)),
-    width: Math.max(2, even(phys.width)),
-    height: Math.max(2, even(phys.height)),
-  }
+  return { display, outputIndex, ...captureRect(toPhysical(display.bounds), toPhysical(dip)) }
 }
 
 function looseMatch(candidate: string, friendly: string): boolean {
