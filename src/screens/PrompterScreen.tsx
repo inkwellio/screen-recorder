@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { PROMPTER_FONT, prompterPxPerSecond, prompterTheme, type PrompterSettings } from '../../shared/types'
 import { Slider } from '../components/chrome'
 import { ThemeSwatches } from '../components/ThemeSwatches'
+import { MarkdownView } from '../lib/markdown'
 import { IconClose, IconPause, IconPlay } from '../components/icons'
 import { useAppState } from '../hooks'
 
@@ -91,6 +92,7 @@ export function PrompterScreen() {
       style={{
         ['--p-panel' as string]: theme.panel,
         ['--p-fg' as string]: theme.text,
+        ['--p-mark' as string]: theme.mark,
         ['--p-glow' as string]: theme.light ? '255, 255, 255' : '0, 0, 0',
         ['--read-line' as string]: `${READ_LINE * 100}%`,
         ['--panel-alpha' as string]: String(opacity / 100),
@@ -159,7 +161,7 @@ export function PrompterScreen() {
           }}
         >
           <div className="prompter-lead" />
-          <div className="prompter-text">{prompter.text}</div>
+          <MarkdownView className="prompter-text" source={prompter.text} />
           <div className="prompter-end">{atEnd ? '— 结束 —' : ''}</div>
         </div>
         <div className="prompter-line" aria-hidden />

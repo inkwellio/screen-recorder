@@ -65,14 +65,14 @@ export interface Hotkeys {
 export type PrompterTheme = 'ink' | 'paper' | 'black' | 'sage'
 
 /**
- * Prompter colour themes. `panel` and `text` are "r, g, b" triplets so the panel opacity can be
+ * Prompter colour themes. `panel`, `text` and `mark` (bold / emphasis) are "r, g, b" triplets so the panel opacity can be
  * applied on top; `light` themes use dark text and therefore a light text shadow.
  */
-export const PROMPTER_THEMES: ReadonlyArray<{ id: PrompterTheme; name: string; panel: string; text: string; light: boolean }> = [
-  { id: 'ink', name: '墨色', panel: '30, 26, 20', text: '251, 247, 238', light: false },
-  { id: 'paper', name: '纸张', panel: '250, 247, 239', text: '42, 37, 30', light: true },
-  { id: 'black', name: '纯黑', panel: '0, 0, 0', text: '255, 255, 255', light: false },
-  { id: 'sage', name: '护眼', panel: '31, 44, 36', text: '230, 239, 224', light: false },
+export const PROMPTER_THEMES: ReadonlyArray<{ id: PrompterTheme; name: string; panel: string; text: string; mark: string; light: boolean }> = [
+  { id: 'ink', name: '墨色', panel: '30, 26, 20', text: '251, 247, 238', mark: '255, 204, 120', light: false },
+  { id: 'paper', name: '纸张', panel: '250, 247, 239', text: '42, 37, 30', mark: '176, 58, 38', light: true },
+  { id: 'black', name: '纯黑', panel: '0, 0, 0', text: '255, 255, 255', mark: '255, 214, 102', light: false },
+  { id: 'sage', name: '护眼', panel: '31, 44, 36', text: '230, 239, 224', mark: '246, 216, 140', light: false },
 ]
 
 export function prompterTheme(id: PrompterTheme | undefined): (typeof PROMPTER_THEMES)[number] {
@@ -219,6 +219,8 @@ export interface AppState {
    * Without it the prompter and recording bar would end up in the video.
    */
   captureExclusion: boolean
+  /** The main window is maximized (the caption button then shows "restore"). */
+  windowMaximized: boolean
 }
 
 export interface CursorEvent {

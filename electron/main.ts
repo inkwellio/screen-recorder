@@ -603,6 +603,12 @@ function regionInitPayload(): RegionInit {
 
 function createMainWindow(): void {
   mainWindow = buildMainWindow()
+  const syncMaximized = () => {
+    state.windowMaximized = Boolean(mainWindow?.isMaximized())
+    broadcast()
+  }
+  mainWindow.on('maximize', syncMaximized)
+  mainWindow.on('unmaximize', syncMaximized)
   mainWindow.on('close', (event) => {
     if (quitting) return
     const busy = state.recording.status === 'recording' || state.recording.status === 'paused' || state.recording.status === 'countdown'
@@ -1282,6 +1288,7 @@ async function boot(): Promise<void> {
     machineDetecting: false,
     devicesLoading: true,
     captureExclusion,
+    windowMaximized: false,
   }
   try {
     ensureDir(state.settings.saveDir)
