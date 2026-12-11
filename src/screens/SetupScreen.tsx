@@ -3,7 +3,7 @@ import type { AppState, CaptureMode, DisplayInfo, DraftConfig, FpsSetting, PipPo
 import { HDR_NOTE, resolveFps } from '../../shared/types'
 import { autoQuality } from '../../shared/quality'
 import { Banner, Keys, Segmented, Slider, Toggle } from '../components/chrome'
-import { IconAudio, IconCamera, IconClose, IconMic, IconMonitor, IconMouse, IconRegion, IconScript, IconSpeaker, IconText, IconWindow } from '../components/icons'
+import { IconAudio, IconCamera, IconCheck, IconClose, IconMic, IconMonitor, IconMouse, IconRegion, IconScript, IconSpeaker, IconText, IconWindow } from '../components/icons'
 import { captureLabel } from '../lib/format'
 import { PrompterEditor, scriptLength } from '../components/PrompterEditor'
 
@@ -480,20 +480,39 @@ function WindowPicker({
   }, [])
   return (
     <div className="modal-back" onClick={onClose}>
-      <div className="modal" onClick={(event) => event.stopPropagation()}>
+      {/* Header stays put; only the list scrolls, vertically. */}
+      <div className="modal picker" role="dialog" aria-label="选择窗口" onClick={(event) => event.stopPropagation()}>
         <div className="modal-h">
-          <h2>选择窗口</h2>
+          <div>
+            <h2>选择窗口</h2>
+            <p className="modal-sub">{items ? (items.length ? `共 ${items.length} 个窗口，点击选择要录制的窗口` : '没有可录制的窗口') : '正在读取窗口…'}</p>
+          </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭"><IconClose /></button>
         </div>
-        {!items && <p className="muted">正在读取窗口…</p>}
-        {items && !items.length && <p className="muted">没有可录制的窗口</p>}
-        <div className="window-grid">
-          {items?.map((item) => (
-            <button key={item.id} type="button" className={item.id === selected ? 'win on' : 'win'} onClick={() => onPick(item)}>
-              {item.thumbnail ? <img src={item.thumbnail} alt="" /> : <span className="win-empty" />}
-              <span>{item.name}</span>
-            </button>
-          ))}
+        <div className="picker-body">
+          {!items && <p className="muted">正在读取窗口…</p>}
+          {items && !items.length && <p className="muted">先打开要录制的程序，再回来选择</p>}
+          <div className="window-grid">
+            {items?.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={item.id === selected ? 'win on' : 'win'}
+                title={item.name}
+                aria-pressed={item.id === selected}
+                onClick={() => onPick(item)}
+              >
+                <span className="win-thumb">
+                  {item.thumbnail ? <img src={item.thumbnail} alt="" draggable={false} /> : <span className="win-empty" />}
+                  {item.id === selected && <i className="win-check"><IconCheck /></i>}
+                </span>
+                <span className="win-name">
+                  {item.appIcon && <img className="win-icon" src={item.appIcon} alt="" draggable={false} />}
+                  <span>{item.name}</span>
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </div>

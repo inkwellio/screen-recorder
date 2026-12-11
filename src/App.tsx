@@ -28,10 +28,10 @@ function MainWindow() {
   if (!state) return <Shell><div className="booting">LightRec</div></Shell>
   const page = state.view
   return (
-    <Shell>
-      {page === 'settings' && <TitleBar title="LightRec · 设置" back />}
-      {page === 'export' && <TitleBar title="LightRec · 导出视频" back />}
-      {page === 'setup' && <TitleBar title="LightRec" gear />}
+    <Shell maximized={state.windowMaximized}>
+      {page === 'settings' && <TitleBar title="LightRec · 设置" back maximized={state.windowMaximized} platform={state.platform} />}
+      {page === 'export' && <TitleBar title="LightRec · 导出视频" back maximized={state.windowMaximized} platform={state.platform} />}
+      {page === 'setup' && <TitleBar title="LightRec" gear maximized={state.windowMaximized} platform={state.platform} />}
       {page === 'setup' && <SetupScreen state={state} />}
       {page === 'settings' && <SettingsScreen state={state} />}
       {page === 'export' && <ExportScreen state={state} />}

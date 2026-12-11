@@ -62,6 +62,8 @@ svg { flex: none; }
   border-radius: 14px;
   overflow: hidden;
 }
+/* A maximized window fills the work area edge to edge, like a system window. */
+.app.maximized { border-radius: 0; border-color: transparent; }
 
 .booting { margin: auto; color: var(--faint); letter-spacing: 0.3em; font-weight: 600; }
 
@@ -71,11 +73,12 @@ svg { flex: none; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 16px;
+  /* No right padding: caption buttons sit flush in the corner, as on Windows. */
+  padding: 0 0 0 16px;
   -webkit-app-region: drag;
   user-select: none;
 }
-.titlebar-side { display: flex; align-items: center; gap: 4px; -webkit-app-region: no-drag; }
+.titlebar-side { display: flex; align-items: center; gap: 4px; align-self: stretch; -webkit-app-region: no-drag; }
 .titlebar-side:first-child { gap: 8px; -webkit-app-region: drag; }
 .titlebar-side:first-child .icon-btn { -webkit-app-region: no-drag; margin-left: -8px; }
 .titlebar-name { font-size: 13px; font-weight: 700; letter-spacing: 0.01em; }
@@ -92,6 +95,21 @@ svg { flex: none; }
 .icon-btn svg { width: 16px; height: 16px; }
 .icon-btn:hover { background: rgba(var(--ink-rgb), 0.07); color: var(--text); }
 .icon-btn.close:hover { background: var(--red); color: white; }
+
+/* Caption buttons: 46 px wide, full title-bar height, Windows 11 light-theme colours. */
+.caption-buttons { display: flex; align-self: stretch; margin-left: 4px; }
+.caption-btn {
+  width: 46px; height: 100%; border: 0; border-radius: 0; padding: 0; background: transparent; color: #1a1a1a;
+  display: grid; place-items: center; transition: background 0.1s, color 0.1s;
+}
+.caption-btn:hover { background: rgba(0, 0, 0, 0.0373); }
+.caption-btn:active { background: rgba(0, 0, 0, 0.0241); color: rgba(0, 0, 0, 0.62); }
+.caption-btn.close { border-top-right-radius: 13px; }
+.caption-btn.close:hover { background: #c42b1c; color: #ffffff; }
+.caption-btn.close:active { background: #c83c31; color: rgba(255, 255, 255, 0.78); }
+.app.maximized .caption-btn.close { border-top-right-radius: 0; }
+.caption-glyph { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 10px; line-height: 1; font-weight: 400; }
+.caption-svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; overflow: visible; }
 
 .setup, .settings, .export {
   flex: 1;
@@ -234,7 +252,13 @@ kbd {
 .side { min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; scrollbar-width: none; }
 .side::-webkit-scrollbar { display: none; }
 
-.stage-card { padding: 14px; gap: 12px; }
+/* Dot-grid card around the preview: 2×2 px dots on a 6 px pitch, matched to the reference (#FEFDFC, #F3F2F1). */
+.stage-card {
+  padding: 14px; gap: 12px;
+  background-color: #fefdfc;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Crect x='2' y='0' width='2' height='2' fill='%23f3f2f1'/%3E%3C/svg%3E");
+  background-size: 6px 6px;
+}
 .stage-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; }
 .stage-caption { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13.5px; white-space: nowrap; }
 .stage-caption em {
@@ -329,6 +353,13 @@ label.foot-item { cursor: pointer; }
 }
 
 .side > .card { flex: none; }
+/*
+ * Setup page: the two right-hand cards share the preview card's height so all bottoms line up.
+ * They grow but never shrink below their content (the column scrolls instead), and the extra
+ * room is spread between the rows rather than left as a gap at the bottom.
+ */
+.setup-grid > .side > .card { flex: 1 0 auto; justify-content: space-between; }
+.setup-grid > .side > .card > .rows { flex: 1; justify-content: space-around; }
 .track { display: flex; flex-direction: column; gap: 4px; padding-top: 12px; border-top: 1px dashed var(--line-2); transition: opacity 0.2s; }
 .card-h + .track { border-top: 0; padding-top: 2px; }
 .track.off .slider-row, .track.off .track-icon { opacity: 0.4; }
@@ -384,40 +415,115 @@ label.foot-item { cursor: pointer; }
   display: grid; place-items: center; animation: fade 0.15s ease-out; z-index: 10;
 }
 .modal {
-  width: min(780px, calc(100% - 48px)); max-height: calc(100% - 80px); overflow: auto;
+  width: min(780px, calc(100% - 48px)); max-height: calc(100% - 80px); overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: rgba(var(--ink-rgb), 0.22) transparent;
   background: var(--grain), var(--surface); border: 1px solid var(--line-2); border-radius: 16px; padding: 18px;
   box-shadow: var(--shadow-lg); animation: pop 0.2s var(--ease);
 }
 .modal-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
 .modal-h h2 { font-size: 16px; font-weight: 700; }
-.window-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.win {
-  border: 1px solid var(--line); background: var(--surface-2); border-radius: 12px; padding: 8px; text-align: left; color: var(--muted);
-  box-shadow: var(--shadow-sm); transition: border-color 0.15s, transform 0.15s var(--ease);
+/* Window picker: fixed header, a vertically scrolling list, never a horizontal scrollbar. */
+.modal.picker { width: min(820px, calc(100% - 48px)); max-height: calc(100% - 64px); display: flex; flex-direction: column; overflow: hidden; padding: 18px 12px 12px 18px; }
+.modal.picker .modal-h { flex: none; padding-right: 6px; }
+.picker-body {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 8px 6px 4px; margin: -4px 0 0 -4px;
+  scrollbar-gutter: stable;
+  /* scrollbar-color is inherited from .modal; while set, Chromium ignores the ::-webkit-scrollbar styles below. */
+  scrollbar-color: auto; scrollbar-width: auto;
 }
-.win:hover { border-color: var(--line-2); transform: translateY(-2px); color: var(--text); }
-.win.on { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--ink-rgb), 0.1); color: var(--text); }
-.win img, .win-empty { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 7px; background: var(--surface-3); display: block; }
-.win span { display: block; margin-top: 8px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Slim rounded scrollbar without the arrow buttons Windows adds to the standard thin one. */
+.picker-body::-webkit-scrollbar { width: 8px; }
+.picker-body::-webkit-scrollbar-button { display: none; height: 0; }
+.picker-body::-webkit-scrollbar-track { background: transparent; }
+.picker-body::-webkit-scrollbar-thumb { background: rgba(var(--ink-rgb), 0.18); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+.picker-body::-webkit-scrollbar-thumb:hover { background-color: rgba(var(--ink-rgb), 0.32); }
+/* minmax(0, …) lets columns shrink below a long window title instead of widening the grid. */
+.window-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+.win {
+  min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px; text-align: left; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s, box-shadow 0.15s, color 0.15s;
+}
+.win:hover { border-color: rgba(90, 76, 52, 0.32); box-shadow: 0 4px 14px rgba(60, 44, 20, 0.1); color: var(--text); }
+.win.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-sm); color: var(--text); }
+/* The whole window is shown (letterboxed), never cropped. */
+.win-thumb { position: relative; display: block; aspect-ratio: 16 / 10; border-radius: 7px; overflow: hidden; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
+.win-thumb img, .win-empty { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.win-check {
+  position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.win-check svg { width: 12px; height: 12px; stroke-width: 3; }
+.win-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; font-weight: 550; }
+.win-icon { width: 16px; height: 16px; flex: none; }
+.win-name > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .muted { color: var(--muted); font-size: 13px; padding: 24px 0; text-align: center; }
 .modal-sub { margin-top: 3px; color: var(--faint); font-size: 12px; }
-.prompter-editor { width: min(720px, calc(100% - 48px)); display: flex; flex-direction: column; gap: 12px; }
+/* The editor fills most of the window height and gives it to the text area. */
+.prompter-editor { width: min(760px, calc(100% - 48px)); height: calc(100% - 56px); max-height: 820px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
 .prompter-editor .modal-h { margin-bottom: 0; align-items: flex-start; }
 .script-input {
-  width: 100%; min-height: 220px; height: 34vh; resize: vertical; padding: 14px 16px; border-radius: 12px; outline: none;
+  flex: 1; min-height: 160px; width: 100%; resize: none; padding: 14px 16px; border-radius: 12px; outline: none;
   background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text); box-shadow: var(--shadow-sm);
   font: inherit; font-size: 15px; line-height: 1.75; transition: border-color 0.15s, box-shadow 0.15s;
 }
 .script-input::placeholder { color: var(--faint); }
+.script-tabs { display: flex; align-items: center; gap: 12px; flex: none; }
+.script-hint { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; color: var(--faint); }
+.script-hint code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; padding: 1px 5px; border-radius: 4px; background: var(--inset); color: var(--muted); }
+.script-preview {
+  flex: 1; min-height: 160px; overflow-y: auto; padding: 14px 18px; border-radius: 12px; background: var(--surface-2);
+  border: 1px solid var(--line-2); box-shadow: var(--shadow-sm); font-size: 15px; line-height: 1.75; color: var(--text);
+  --md-mark: 176, 58, 38; --md-fg: 42, 37, 30;
+}
+/* Slim rounded scrollbars without arrow buttons (scrollbar-color, inherited from .modal, would disable these). */
+.script-preview, .script-input { scrollbar-color: auto; scrollbar-width: auto; }
+.script-preview::-webkit-scrollbar, .script-input::-webkit-scrollbar { width: 8px; }
+.script-preview::-webkit-scrollbar-button, .script-input::-webkit-scrollbar-button { display: none; height: 0; }
+.script-preview::-webkit-scrollbar-track, .script-input::-webkit-scrollbar-track { background: transparent; }
+.script-preview::-webkit-scrollbar-thumb, .script-input::-webkit-scrollbar-thumb { background: rgba(var(--ink-rgb), 0.18); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+
+/* ───────── markdown (shared by the prompter and the editor preview) ───────── */
+/* Colours come from --md-fg (text) and --md-mark (bold); the prompter maps them to its theme. */
+.md { white-space: normal; word-break: break-word; }
+.md > :first-child { margin-top: 0; }
+.md p { margin: 0 0 0.6em; }
+.md h1, .md h2, .md h3 { margin: 0.5em 0 0.3em; line-height: 1.35; font-weight: 700; letter-spacing: 0.01em; }
+.md h1 { font-size: 1.4em; }
+.md h2 { font-size: 1.22em; }
+.md h3 { font-size: 1.08em; }
+.md strong { font-weight: 750; color: rgb(var(--md-mark)); }
+/* The UI fonts ship no italic, and synthesis is off globally; allow a slanted fallback here so emphasis shows. */
+.md em { font-style: italic; font-synthesis: style; }
+.md del { opacity: 0.55; }
+.md code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 0.88em; padding: 0.05em 0.35em; border-radius: 0.3em; background: rgba(var(--md-fg), 0.1); }
+.md pre { margin: 0 0 0.6em; padding: 0.5em 0.7em; border-radius: 0.4em; background: rgba(var(--md-fg), 0.08); white-space: pre-wrap; }
+.md pre code { padding: 0; background: transparent; }
+.md ul, .md ol { margin: 0 0 0.6em; padding-left: 1.3em; }
+.md li { margin: 0.15em 0; }
+.md li > p { margin: 0; }
+.md li::marker { color: rgba(var(--md-fg), 0.55); }
+/* Blockquotes read as notes to self: smaller, dimmer, with a rule on the left. */
+.md blockquote { margin: 0 0 0.6em; padding: 0.1em 0 0.1em 0.7em; border-left: 3px solid rgba(var(--md-mark), 0.7); font-size: 0.82em; opacity: 0.78; }
+.md blockquote p:last-child { margin-bottom: 0; }
+.md hr { border: 0; border-top: 1px dashed rgba(var(--md-fg), 0.35); margin: 0.9em 0; }
+.md .md-link { text-decoration: underline; text-decoration-color: rgba(var(--md-fg), 0.45); text-underline-offset: 0.15em; }
+.md .md-image { opacity: 0.6; font-size: 0.85em; }
+.md table { border-collapse: collapse; margin: 0 0 0.6em; font-size: 0.9em; }
+.md th, .md td { border: 1px solid rgba(var(--md-fg), 0.25); padding: 0.2em 0.6em; text-align: left; }
 .script-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--ink-rgb), 0.08); }
 .script-meta { display: flex; justify-content: flex-end; margin-top: -4px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
-.prompter-options { padding: 4px 14px; border-radius: 12px; background: var(--inset); border: 1px solid var(--line); }
-.prompter-options .row { padding: 8px 0; }
-.prompter-options .row:first-child { padding-top: 8px; }
-.prompter-options .row:last-child { padding-bottom: 8px; }
-.prompter-options .slider-row.bare { max-width: 340px; }
-.prompter-options .theme-swatches { width: 300px; margin-bottom: 0; }
-.modal-actions { display: flex; justify-content: flex-end; }
+.modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: none; }
+.editor-show { margin-right: auto; color: var(--text); font-size: 13px; font-weight: 550; cursor: pointer; }
+.prompter-options {
+  flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; padding: 12px 14px; border-radius: 12px;
+  background: var(--inset); border: 1px solid var(--line);
+}
+.opt { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.opt-label { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.opt-label small { font-size: 11.5px; font-weight: 400; color: var(--faint); margin-left: 4px; }
+.opt .slider-row.bare { width: 100%; }
+.theme-swatches.compact { grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0; }
+.theme-swatches.compact i { height: 28px; font-size: 12px; font-weight: 600; }
 .btn-primary {
   border: 0; height: 36px; padding: 0 20px; border-radius: 10px; font-weight: 650; font-size: 13px;
   background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-sm); transition: filter 0.15s;
@@ -739,7 +845,8 @@ label.foot-item { cursor: pointer; }
 .prompter-lead { height: calc(var(--read-line) - var(--line-h) / 2 * 1em); }
 /* Medium weight with generous leading reads more calmly than heavy bold; a light shadow keeps it legible over any screen. */
 .prompter-text {
-  white-space: pre-wrap; word-break: break-word; line-height: var(--line-h); font-weight: 500; letter-spacing: 0.03em;
+  --md-fg: var(--p-fg); --md-mark: var(--p-mark, 255, 204, 120);
+  word-break: break-word; line-height: var(--line-h); font-weight: 500; letter-spacing: 0.03em;
   color: rgb(var(--p-fg)); text-shadow: 0 1px 2px rgba(var(--p-glow), 0.7), 0 0 1px rgba(var(--p-glow), 0.6);
 }
 .prompter-end { height: 75%; padding-top: 0.6em; text-align: center; font-size: 13px; color: rgba(var(--p-fg), 0.6); text-shadow: 0 1px 2px rgba(var(--p-glow), 0.8); }
@@ -780,7 +887,8 @@ label.foot-item { cursor: pointer; }
 }
 .theme-swatch:hover i { box-shadow: inset 0 0 0 1px rgba(90, 76, 52, 0.4); }
 .theme-swatch.on { color: var(--text); font-weight: 650; }
-.theme-swatch.on i { box-shadow: 0 0 0 2px var(--accent); }
+/* A light gap inside the ring keeps the selection visible even on the dark swatches. */
+.theme-swatch.on i { box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 3.5px var(--accent); }
 
 /* ───────── cursor overlay ───────── */
 

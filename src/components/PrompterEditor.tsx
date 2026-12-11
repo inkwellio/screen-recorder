@@ -3,10 +3,13 @@ import { PROMPTER_FONT, type PrompterSettings } from '../../shared/types'
 import { Slider, Toggle } from './chrome'
 import { IconClose } from './icons'
 import { ThemeSwatches } from './ThemeSwatches'
+import { Segmented } from './chrome'
+import { MarkdownView, markdownPlainText } from '../lib/markdown'
 
 /** Characters, ignoring whitespace; Chinese scripts are counted per character, not per word. */
+/** Characters actually read aloud: Markdown markup and whitespace are not counted. */
 export function scriptLength(text: string): number {
-  return text.replace(/\s/g, '').length
+  return markdownPlainText(text).replace(/\s/g, '').length
 }
 
 /** Rough speaking time at ~220 Chinese characters per minute. */
@@ -26,6 +29,7 @@ export function PrompterEditor({
   onClose: () => void
 }) {
   const [text, setText] = useState(prompter.text)
+  const [tab, setTab] = useState<'edit' | 'preview'>('edit')
   const latest = useRef(text)
   const timer = useRef<number | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -70,20 +74,39 @@ export function PrompterEditor({
             <i />当前系统版本不支持从录像中排除窗口（需要 Windows 10 2004 或更新版本），提词器会被录进画面。可以把它拖到录制区域之外。
           </div>
         )}
-        <textarea
-          ref={area}
-          className="script-input"
-          value={text}
-          placeholder={'在这里写下解说词…\n\n空行分段，录制时会自动滚动。'}
-          onChange={(event) => onText(event.target.value)}
-          spellCheck={false}
-        />
+        <div className="script-tabs">
+          <Segmented<'edit' | 'preview'>
+            size="sm"
+            label="编辑或预览"
+            value={tab}
+            onChange={setTab}
+            options={[{ id: 'edit', label: '编辑' }, { id: 'preview', label: '预览' }]}
+          />
+          <span className="script-hint" title="# 标题　**加粗**　*斜体*　~~删除线~~　- 列表　1. 编号　> 备注　--- 分隔线">
+            支持 Markdown：<code># 标题</code> <code>**重点**</code> <code>- 列表</code> <code>&gt; 备注</code>
+          </span>
+        </div>
+        {tab === 'edit' ? (
+          <textarea
+            ref={area}
+            className="script-input"
+            value={text}
+            placeholder={'在这里写下解说词…\n\n# 开场\n大家好，今天聊 **三件事**。\n\n> 这里停顿一下，看镜头'}
+            onChange={(event) => onText(event.target.value)}
+            spellCheck={false}
+          />
+        ) : (
+          <div className="script-preview">
+            {text.trim() ? <MarkdownView source={text} /> : <p className="muted">还没有内容</p>}
+          </div>
+        )}
         <div className="script-meta">
           <span>{scriptLength(text)} 字 · 朗读{speakingTime(text)}</span>
         </div>
-        <div className="rows prompter-options">
-          <div className="row">
-            <span className="row-label">字号</span>
+        {/* Settings are a compact 2×2 grid so the text area keeps most of the height. */}
+        <div className="prompter-options">
+          <div className="opt">
+            <span className="opt-label">字号</span>
             <div className="slider-row bare">
               <input
                 type="range"
@@ -98,30 +121,24 @@ export function PrompterEditor({
               <em>{prompter.fontSize}px</em>
             </div>
           </div>
-          <div className="row">
-            <span className="row-label">
-              滚动速度
-              <small>0 为手动，用滚轮翻页</small>
-            </span>
+          <div className="opt">
+            <span className="opt-label" title="0 为手动，用滚轮翻页">滚动速度 <small>0 为手动</small></span>
             <Slider label="滚动速度" showLabel={false} value={prompter.speed} onChange={(speed) => save({ speed })} />
           </div>
-          <div className="row">
-            <span className="row-label">主题</span>
-            <ThemeSwatches value={prompter.theme ?? 'ink'} onChange={(theme) => save({ theme })} />
+          <div className="opt">
+            <span className="opt-label">主题</span>
+            <ThemeSwatches compact value={prompter.theme ?? 'ink'} onChange={(theme) => save({ theme })} />
           </div>
-          <div className="row">
-            <span className="row-label">
-              背景不透明度
-              <small>0 为全透明，只显示文字</small>
-            </span>
+          <div className="opt">
+            <span className="opt-label" title="0 为全透明，只显示文字">背景不透明度 <small>0 为全透明</small></span>
             <Slider label="背景不透明度" showLabel={false} value={prompter.opacity ?? 45} onChange={(opacity) => save({ opacity })} />
-          </div>
-          <div className="row">
-            <span className="row-label">录制时显示</span>
-            <Toggle label="录制时显示提词器" on={prompter.enabled} onChange={(enabled) => save({ enabled })} />
           </div>
         </div>
         <div className="modal-actions">
+          <label className="foot-item editor-show">
+            <Toggle label="录制时显示提词器" on={prompter.enabled} onChange={(enabled) => save({ enabled })} />
+            <span>录制时显示</span>
+          </label>
           <button type="button" className="btn-primary" onClick={close}>完成</button>
         </div>
       </div>
