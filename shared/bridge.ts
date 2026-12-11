@@ -37,6 +37,7 @@ export interface LightRecBridge {
   redetectMachine: () => Promise<void>
   togglePrompter: () => Promise<void>
   hidePrompter: () => Promise<void>
+  resizePrompter: (width: number, height: number) => Promise<void>
   windowControl: (action: 'minimize' | 'maximize' | 'close') => Promise<void>
   onState: (cb: (state: AppState) => void) => () => void
   onTick: (cb: (elapsedMs: number) => void) => () => void

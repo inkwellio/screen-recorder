@@ -14,7 +14,7 @@ import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-prot
 import { probeCaps, probeMedia } from './media-info'
 import { captureRect, even, type CameraMode } from './plan'
 import { dropSegments, purgeStaleSessions, removeDir, sessionsRoot } from './sessions'
-import { debouncedSaver, ensureDir, loadPersisted, savePersisted } from './store'
+import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
 import {
   closeWindow,
   createBarWindow,
@@ -36,7 +36,7 @@ import type {
   RegionRect,
   Settings,
 } from '../shared/types'
-import { HDR_NOTE, resolveFps } from '../shared/types'
+import { defaultPrompterBounds, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
 import { autoQuality, type MachineProfile } from '../shared/quality'
 import { detectMachine, gpuNameFrom, machineFingerprint } from './machine'
 
@@ -127,7 +127,7 @@ function broadcast(): void {
 const saver = debouncedSaver(() => {
   if (!storeFile) return
   try {
-    savePersisted(storeFile, { settings: state.settings, draft: state.draft, lastBackend, machine: state.machine })
+    savePersisted(storeFile, { version: SETTINGS_VERSION, settings: state.settings, draft: state.draft, lastBackend, machine: state.machine })
   } catch (error) {
     log(`无法保存设置 ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -648,7 +648,7 @@ function hasPrompterText(): boolean {
   return state.settings.prompter.text.trim().length > 0
 }
 
-/** Saved prompter bounds if they are still on a connected display, else a strip above the recording. */
+/** Saved prompter bounds if they are still on a connected display, else a column on the left of the recorded display. */
 function prompterBounds(): { x: number; y: number; width: number; height: number } {
   const saved = state.settings.prompter.bounds
   if (saved) {
@@ -658,10 +658,7 @@ function prompterBounds(): { x: number; y: number; width: number; height: number
     })
     if (visible) return saved
   }
-  const area = screen.getDisplayMatching(activeDisplay()?.bounds ?? virtualBounds()).workArea
-  const width = Math.min(760, Math.round(area.width * 0.5))
-  const height = 230
-  return { x: Math.round(area.x + (area.width - width) / 2), y: area.y + 48, width, height }
+  return defaultPrompterBounds(screen.getDisplayMatching(activeDisplay()?.bounds ?? virtualBounds()).workArea)
 }
 
 function showPrompter(): void {
@@ -1181,6 +1178,17 @@ function registerIpc(): void {
     if (state.recording.prompterVisible) hidePrompter()
     else showPrompter()
     broadcast()
+  })
+  ipcMain.handle('prompter:resize', (_event, size: { width: number; height: number }) => {
+    if (!prompterWindow || prompterWindow.isDestroyed()) return
+    const current = prompterWindow.getBounds()
+    const area = screen.getDisplayMatching(current).workArea
+    const width = Math.round(Math.min(area.width, Math.max(PROMPTER_MIN.width, size.width)))
+    const height = Math.round(Math.min(area.height, Math.max(PROMPTER_MIN.height, size.height)))
+    if (width === current.width && height === current.height) return
+    prompterWindow.setBounds({ x: current.x, y: current.y, width, height })
+    state.settings.prompter = { ...state.settings.prompter, bounds: { ...current, width, height } }
+    persist()
   })
   ipcMain.handle('prompter:hide', () => {
     hidePrompter()

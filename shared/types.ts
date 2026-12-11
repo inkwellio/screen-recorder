@@ -71,14 +71,29 @@ export interface PrompterSettings {
   fontSize: number
   /** Auto-scroll speed 0–100; 0 means scroll by hand only. */
   speed: number
+  /** Panel background opacity 0–100; 0 leaves only the (shadowed) text over the screen. */
+  opacity: number
   /** Last window position and size in DIP, or null for the default spot above the recording. */
   bounds: { x: number; y: number; width: number; height: number } | null
 }
 
-export const PROMPTER_FONT = { min: 20, max: 72 }
+export const PROMPTER_FONT = { min: 16, max: 64, default: 26 }
+/** Default font size of earlier builds; settings still at it are moved to the new default. */
+export const LEGACY_PROMPTER_FONT = 34
+/** Smallest prompter window, in DIP. */
+export const PROMPTER_MIN = { width: 360, height: 150 }
+
+/** Default prompter spot: a tall column on the left of the display's work area, vertically centred. */
+export function defaultPrompterBounds(area: { x: number; y: number; width: number; height: number }): { x: number; y: number; width: number; height: number } {
+  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+  const margin = 32
+  const width = Math.min(area.width - margin * 2, clamp(Math.round(area.width * 0.3), 380, 560))
+  const height = Math.min(area.height - margin * 2, clamp(Math.round(area.height * 0.6), 320, 680))
+  return { x: area.x + margin, y: Math.round(area.y + (area.height - height) / 2), width, height }
+}
 
 export function defaultPrompter(): PrompterSettings {
-  return { text: '', enabled: true, fontSize: 34, speed: 30, bounds: null }
+  return { text: '', enabled: true, fontSize: PROMPTER_FONT.default, speed: 30, opacity: 45, bounds: null }
 }
 
 /** Auto-scroll speed in px per second for a 0–100 setting, scaled with the font so lines pass at a similar pace. */

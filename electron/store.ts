@@ -1,9 +1,16 @@
 import fs from 'fs'
 import path from 'path'
 import type { MachineProfile } from '../shared/quality'
-import { DEFAULT_HOTKEYS, defaultDraft, defaultPrompter, type DraftConfig, type Settings } from '../shared/types'
+import { DEFAULT_HOTKEYS, defaultDraft, defaultPrompter, LEGACY_PROMPTER_FONT, PROMPTER_FONT, type DraftConfig, type Settings } from '../shared/types'
+
+/**
+ * Bumped when stored values need a one-time migration.
+ * 2: prompter default font went from 34px to 26px.
+ */
+export const SETTINGS_VERSION = 2
 
 export interface Persisted {
+  version?: number
   settings: Settings
   draft: DraftConfig
   /** Capture backend + encoder that last started successfully, tried first next time. */
@@ -49,7 +56,13 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
       prompter: { ...base.settings.prompter, ...raw.settings?.prompter },
     }
     settings.saveDir = repairSaveDir(settings.saveDir, platform, videosDir)
+    // Once only: the old 34px default proved too large, so settings saved before v2 that still use it move to the new default.
+    // Later saves carry the version, so a size the user picks afterwards (even 34) is kept.
+    if ((raw.version ?? 1) < 2 && settings.prompter.fontSize === LEGACY_PROMPTER_FONT) {
+      settings.prompter = { ...settings.prompter, fontSize: PROMPTER_FONT.default }
+    }
     return {
+      version: SETTINGS_VERSION,
       settings,
       draft: { ...base.draft, ...raw.draft },
       lastBackend: typeof raw.lastBackend === 'string' ? raw.lastBackend : null,
