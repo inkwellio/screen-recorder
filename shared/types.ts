@@ -5,7 +5,35 @@ export type PipPosition = 'tl' | 'tr' | 'bl' | 'br'
 export type PipShape = 'circle' | 'square'
 export type AppView = 'setup' | 'settings' | 'export'
 export type RecordStatus = 'idle' | 'countdown' | 'recording' | 'paused' | 'finalizing'
-export type ExportPreset = 'high' | 'source'
+export type ExportPreset = 'high' | 'source' | 'shorts'
+
+/** How a landscape recording becomes a 9:16 Short. */
+export interface ShortsOptions {
+  /** 'crop' keeps a vertical slice; 'fit' keeps the whole frame over a blurred fill. */
+  mode: 'crop' | 'fit'
+  /** Horizontal position of the crop window, 0 (left edge) … 1 (right edge). */
+  position: number
+}
+
+export const SHORTS_SIZE = { width: 1080, height: 1920 }
+/** YouTube treats uploads up to this long as Shorts. */
+export const SHORTS_MAX_SECONDS = 180
+
+/** The 9:16 slice of a width×height frame (even sizes), and how much it is scaled up to 1080×1920. */
+export function shortsCrop(width: number, height: number, position: number): { x: number; y: number; width: number; height: number; upscale: number } {
+  const evenDown = (value: number) => Math.max(2, Math.floor(value / 2) * 2)
+  const cropWidth = evenDown(Math.min(width, (height * 9) / 16))
+  const cropHeight = evenDown(Math.min(height, (cropWidth * 16) / 9))
+  const p = Math.min(1, Math.max(0, position))
+  return {
+    // Offsets are rounded down to even numbers so 4:2:0 chroma stays aligned.
+    x: Math.min(width - cropWidth, Math.max(0, Math.floor(((width - cropWidth) * p) / 2) * 2)),
+    y: Math.max(0, Math.floor((height - cropHeight) / 4) * 2),
+    width: cropWidth,
+    height: cropHeight,
+    upscale: SHORTS_SIZE.height / cropHeight,
+  }
+}
 /** A fixed frame rate, or 'auto' to follow the display's refresh rate. */
 export type FpsSetting = 30 | 60 | 'auto'
 
