@@ -22,8 +22,10 @@ export const SHORTS_MAX_SECONDS = 180
 /** The 9:16 slice of a width×height frame (even sizes), and how much it is scaled up to 1080×1920. */
 export function shortsCrop(width: number, height: number, position: number): { x: number; y: number; width: number; height: number; upscale: number } {
   const evenDown = (value: number) => Math.max(2, Math.floor(value / 2) * 2)
-  const cropWidth = evenDown(Math.min(width, (height * 9) / 16))
-  const cropHeight = evenDown(Math.min(height, (cropWidth * 16) / 9))
+  // Keep the full height when the source is wide enough, then take the 9:16 width (rounded to even);
+  // deriving height from an already-rounded width would throw away a few rows.
+  const cropHeight = evenDown(Math.min(height, (width * 16) / 9))
+  const cropWidth = Math.min(evenDown(width), evenDown(Math.round((cropHeight * 9) / 16)))
   const p = Math.min(1, Math.max(0, position))
   return {
     // Offsets are rounded down to even numbers so 4:2:0 chroma stays aligned.

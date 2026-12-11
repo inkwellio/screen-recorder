@@ -2,6 +2,7 @@ import type {
   AppState,
   CursorEvent,
   DenoiseLevel,
+  ShortsOptions,
   DraftConfig,
   ExportPreset,
   RegionInit,
@@ -30,7 +31,7 @@ export interface LightRecBridge {
   toggleCamera: () => Promise<void>
   finishCountdown: () => Promise<void>
   cancelCountdown: () => Promise<void>
-  exportVideo: (preset: ExportPreset) => Promise<void>
+  exportVideo: (preset: ExportPreset, shorts?: ShortsOptions) => Promise<void>
   cancelExport: () => Promise<void>
   /** URL of an A/B clip of the mic track from `start` (seconds); level 'off' gives the raw clip. */
   denoiseClip: (start: number, level: DenoiseLevel) => Promise<string | null>

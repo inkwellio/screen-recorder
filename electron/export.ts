@@ -3,7 +3,7 @@ import fs from 'fs'
 import readline from 'readline'
 import { compactError } from './engine'
 import { buildExportArgs } from './plan'
-import type { DenoiseLevel, ExportPreset } from '../shared/types'
+import type { DenoiseLevel, ExportPreset, ShortsOptions } from '../shared/types'
 
 export type ExportOutcome =
   | { status: 'done' }
@@ -33,6 +33,7 @@ export function startExport(options: {
   fps?: number
   chroma444?: boolean
   micDenoise?: { streamIndex: number; level: DenoiseLevel; noiseFloorDb?: number } | null
+  shorts?: { width: number; height: number } & ShortsOptions
   durationSec: number
   onProgress: (progress: number) => void
   log: (line: string) => void
@@ -45,6 +46,7 @@ export function startExport(options: {
     fps: options.fps,
     chroma444: options.chroma444,
     micDenoise: options.micDenoise,
+    shorts: options.shorts,
   })
   options.log(`export ${args.join(' ')}`)
   const proc = spawn(options.ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })

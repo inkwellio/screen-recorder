@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { DENOISE_LEVELS, type AppState, type ExportPreset } from '../../shared/types'
+import { DENOISE_LEVELS, SHORTS_SIZE, type AppState, type ExportPreset, type ShortsOptions } from '../../shared/types'
 import { Banner } from '../components/chrome'
 import { DenoiseControl } from '../components/DenoiseControl'
+import { ShortsCropOverlay, ShortsPanel } from '../components/ShortsFraming'
 import { IconCheck, IconExport, IconFolder, IconPause, IconPlay } from '../components/icons'
 import { formatBytes, formatPlayer, resolutionDetail } from '../lib/format'
 
 const presets: Array<{ id: ExportPreset; title: string; tag: string; desc: string }> = [
   { id: 'high', title: '高画质', tag: 'H.264 · 推荐', desc: '直接上传 YouTube，兼顾清晰度与文件体积' },
   { id: 'source', title: '原画质', tag: 'near-lossless', desc: '近乎无损保留细节，适合导入剪辑软件二次调色' },
+  { id: 'shorts', title: 'Shorts 竖屏', tag: '9:16 · 1080×1920', desc: '从横屏画面裁出竖屏版，直接上传 YouTube Shorts' },
 ]
 
 export function ExportScreen({ state }: { state: AppState }) {
@@ -18,6 +20,7 @@ export function ExportScreen({ state }: { state: AppState }) {
   const [preset, setPreset] = useState<ExportPreset>(state.exportJob.preset ?? 'high')
   const [progress, setProgress] = useState(state.exportJob.progress)
   const [unplayable, setUnplayable] = useState(false)
+  const [shorts, setShorts] = useState<ShortsOptions>({ mode: 'crop', position: 0.5 })
 
   useEffect(() => window.lightrec.onExportProgress(setProgress), [])
   useEffect(() => setProgress(state.exportJob.progress), [state.exportJob.progress])
@@ -43,7 +46,8 @@ export function ExportScreen({ state }: { state: AppState }) {
   }
   const tracks = [result.hasSystemAudio && '系统声音', result.hasMicAudio && '麦克风'].filter(Boolean) as string[]
   // Mirrors the naming in the main process (a -2, -3 … suffix is added if the file exists).
-  const outName = `${result.filename.replace(/\.mp4$/i, '')}${preset === 'source' ? '-原画质' : ''}.mp4`
+  const outName = `${result.filename.replace(/\.mp4$/i, '')}${preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''}.mp4`
+  const youtube = preset !== 'source'
 
   return (
     <main className="export">
@@ -63,6 +67,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             </button>
           )}
           <span className="stage-name">{result.filename}</span>
+          {preset === 'shorts' && !unplayable && <ShortsCropOverlay width={result.width} height={result.height} options={shorts} onChange={setShorts} />}
           {unplayable && (
             <span className="stage-msg">
               {result.chroma444 ? '4:4:4' : result.videoCodec.toUpperCase()} 母版无法在应用内预览，不影响录像本身，导出后可用播放器查看
@@ -108,6 +113,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             </span>
           </div>
         </div>
+        <div className="export-scroll">
         <div className="presets" role="radiogroup" aria-label="画质预设">
           {presets.map((item) => (
             <button
@@ -127,6 +133,9 @@ export function ExportScreen({ state }: { state: AppState }) {
             </button>
           ))}
         </div>
+        {preset === 'shorts' && (
+          <ShortsPanel width={result.width} height={result.height} durationSec={result.durationSec} options={shorts} onChange={setShorts} />
+        )}
         {result.hasMicAudio && (
           <DenoiseControl
             level={state.settings.micDenoise ?? 'off'}
@@ -142,10 +151,11 @@ export function ExportScreen({ state }: { state: AppState }) {
         </div>
         <dl className="out-spec">
           <div><dt>文件名</dt><dd title={outName}>{outName}</dd></div>
-          <div><dt>视频</dt><dd>H.264 · {preset === 'high' ? 'CRF 18' : 'CRF 6'} · {preset === 'high' ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
-          <div><dt>色彩</dt><dd>BT.709 · {preset === 'high' ? '4:2:0 · 有限范围' : `${result.chroma444 ? '4:4:4' : '4:2:0'} · 全范围`}</dd></div>
+          <div><dt>视频</dt><dd>{preset === 'shorts' ? `${SHORTS_SIZE.width}×${SHORTS_SIZE.height} · ` : ''}H.264 · {youtube ? 'CRF 18' : 'CRF 6'} · {youtube ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
+          <div><dt>色彩</dt><dd>BT.709 · {youtube ? '4:2:0 · 有限范围' : `${result.chroma444 ? '4:4:4' : '4:2:0'} · 全范围`}</dd></div>
           <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${tracks.length} 条音轨${result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off' ? ` · 麦克风降噪（${DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name}）` : ''}` : '无音频'}</dd></div>
         </dl>
+        </div>
         <Banner error={state.exportJob.error} warning={null} />
         <div className="export-actions">
           {done && (
@@ -165,12 +175,12 @@ export function ExportScreen({ state }: { state: AppState }) {
             className={running ? 'export-btn running' : 'export-btn'}
             disabled={running}
             style={{ ['--p' as string]: `${running ? pct : 0}%` }}
-            onClick={() => void window.lightrec.exportVideo(preset)}
+            onClick={() => void window.lightrec.exportVideo(preset, preset === 'shorts' ? shorts : undefined)}
           >
             <span className="export-fill" aria-hidden />
             <span className="export-label">
               <IconExport />
-              {running ? `正在导出 ${pct}%` : done ? '再导出一份' : '导出 MP4'}
+              {running ? `正在导出 ${pct}%` : done ? '再导出一份' : preset === 'shorts' ? '导出 Shorts' : '导出 MP4'}
             </span>
           </button>
           {running && (
