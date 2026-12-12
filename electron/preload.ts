@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { LightRecBridge } from '../shared/bridge'
 import type { CursorPath } from '../shared/cursorPath'
-import type { AppState, CursorEvent, DenoiseLevel, ShortsOptions, DraftConfig, ExportPreset, RegionInit, RegionRect, Settings, WindowInfo } from '../shared/types'
+import type { AppState, CursorEvent, DenoiseLevel, ShortsOptions, DraftConfig, ExportPreset, LogCategory, LogLevel, RegionInit, RegionRect, Settings, WindowInfo } from '../shared/types'
 
 function listen<T>(channel: string, cb: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T) => cb(payload)
@@ -36,6 +36,10 @@ const api: LightRecBridge = {
   cursorPath: (): Promise<CursorPath | null> => ipcRenderer.invoke('export:cursor-path'),
   denoiseClip: (start: number, level: DenoiseLevel): Promise<string | null> => ipcRenderer.invoke('export:denoise-clip', { start, level }),
   revealPath: (target: string): Promise<void> => ipcRenderer.invoke('shell:reveal', target),
+  openLogDir: (): Promise<void> => ipcRenderer.invoke('logs:open'),
+  logEvent: (category: LogCategory, event: string, data?: Record<string, unknown>, level?: LogLevel): void => {
+    ipcRenderer.send('logs:event', { category, event, data, level })
+  },
   backToSetup: (): Promise<void> => ipcRenderer.invoke('nav:setup'),
   openSettings: (): Promise<void> => ipcRenderer.invoke('nav:settings'),
   redetectMachine: (): Promise<void> => ipcRenderer.invoke('machine:detect'),

@@ -10,6 +10,7 @@ import { startCursorTracker } from './cursor-track'
 import { isLoopbackName, listDevices, pickCameraMode, probeCameraModes, type DeviceCatalog } from './devices'
 import { compactError, LiveEncode, remuxPreview } from './engine'
 import { classifyDiskSpace, DISK_CHECK_INTERVAL_MS, DISK_CRITICAL_BYTES, formatDiskSize, freeDiskBytes, freeDiskBytesAsync } from './disk'
+import { createLogger, parseFfmpegStats, type AppLogger } from './logger'
 import { startExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
@@ -34,6 +35,8 @@ import type {
   DisplayInfo,
   DraftConfig,
   ExportPreset,
+  LogCategory,
+  LogLevel,
   RecordingResult,
   RegionInit,
   RegionRect,
@@ -69,7 +72,12 @@ const IDLE_DELAY_MS = 2000
 let catalog: DeviceCatalog = { system: [], mic: [], camera: [], dshowAudio: [] }
 let state: AppState
 let storeFile = ''
-let logFile = ''
+let logDir = ''
+let logger: AppLogger | null = null
+const processStartAt = Date.now()
+let bootTimings = { electronReadyMs: 0, resolveBinariesMs: 0, loadStoreMs: 0, createWindowMs: 0 }
+let windowCreatedAt = 0
+let recordClickAt = 0
 let mainWindow: BrowserWindow | null = null
 let regionWindow: BrowserWindow | null = null
 let countdownWindow: BrowserWindow | null = null
@@ -132,11 +140,14 @@ let session: {
   diskLowWarned: boolean
 } | null = null
 
-function log(line: string): void {
-  const text = `[${new Date().toISOString()}] ${line}`
-  console.log(text)
-  if (!logFile) return
-  fs.appendFile(logFile, `${text}\n`, () => undefined)
+function log(line: string, level: LogLevel = 'info'): void {
+  if (logger) logger.log(line, level)
+  else console.log(`[${new Date().toISOString()}] [${level.toUpperCase()}] ${line}`)
+}
+
+function logEvent(category: LogCategory, event: string, data?: Record<string, unknown>, level: LogLevel = 'info'): void {
+  if (logger) logger.event(category, event, data, level)
+  else log(`[${category}:${event}]${data ? ` ${JSON.stringify(data)}` : ''}`, level)
 }
 
 function broadcast(): void {
@@ -197,11 +208,13 @@ async function currentGpuName(): Promise<string> {
 function ensureMachine(force = false): Promise<MachineProfile | null> {
   if (machineTask && !force) return machineTask
   machineTask = (async () => {
+    const t0 = Date.now()
     await ready
     const gpuName = await currentGpuName()
     const cached = state.machine
     if (!force && cached && cached.fingerprint === machineFingerprint(gpuName, ffmpegBin)) {
       applyMachineCaps(cached)
+      logEvent('app', 'machine_cached', { tier: cached.tier, elapsedMs: Date.now() - t0 })
       return cached
     }
     state.machineDetecting = true
@@ -216,6 +229,15 @@ function ensureMachine(force = false): Promise<MachineProfile | null> {
       state.machine = profile
       applyMachineCaps(profile)
       persist()
+      logEvent('app', 'machine_detected', {
+        tier: profile.tier,
+        gpuName: profile.gpuName,
+        h264: profile.h264,
+        hevc: profile.hevc,
+        nvenc444: profile.nvenc444,
+        x264Fps1080: profile.x264Fps1080,
+        detectMs: Date.now() - t0,
+      })
       return profile
     } catch (error) {
       log(`配置检测失败 ${error instanceof Error ? error.message : String(error)}`)
@@ -262,13 +284,18 @@ function cameraModes(name: string): Promise<CameraMode[]> {
   if (process.platform !== 'win32' || !name) return Promise.resolve([])
   let pending = cameraModeCache.get(name)
   if (!pending) {
+    const t0 = Date.now()
     pending = probeCameraModes(ffmpegBin, name)
       .then((modes) => {
-        log(`camera "${name}" modes: ${modes.map((mode) => `${mode.width}x${mode.height}@${mode.fps}/${mode.vcodec ?? mode.pixelFormat}`).join(' ') || 'none'}`)
+        logEvent('app', 'camera_modes_probed', {
+          camera: name,
+          modesCount: modes.length,
+          elapsedMs: Date.now() - t0,
+        })
         return modes
       })
       .catch((error) => {
-        log(`无法读取摄像头模式 ${error instanceof Error ? error.message : String(error)}`)
+        log(`无法读取摄像头模式 ${error instanceof Error ? error.message : String(error)}`, 'warn')
         return []
       })
     cameraModeCache.set(name, pending)
@@ -409,7 +436,11 @@ function deviceAudio(kind: 'system' | 'mic', volume: number): { kind: 'dshow' | 
 }
 
 function stopPump(): void {
-  pump?.stop()
+  if (pump) {
+    const s = pump.stats()
+    if (s.ticks > 0) logEvent('audio', 'pump_stats', { ...s })
+    pump.stop()
+  }
   pump = null
 }
 
@@ -496,17 +527,36 @@ function stamp(date = new Date()): { id: string; filename: string } {
   return { id: `${day}_${hm}-${p(date.getSeconds())}`, filename: `${day}_${hm}.mp4` }
 }
 
-async function startSegment(): Promise<void> {
+interface SegmentPrepTiming {
+  backend: string
+  prepareAudioMs: number
+  chooseQualityMs: number
+  cameraModesMs: number
+  failedAttempts: number
+  failedAttemptsMs: number
+  ffmpegStartupMs: number
+  segmentTotalMs: number
+}
+
+async function startSegment(): Promise<SegmentPrepTiming> {
+  const segPrepStart = Date.now()
   const geo = geometry()
   if (!geo && !(state.draft.mode === 'window' && state.draft.windowTitle)) throw new Error('找不到可录制的屏幕区域')
+  const audioStart = Date.now()
   const audio = await prepareAudio()
+  const prepareAudioMs = Date.now() - audioStart
   const width = geo?.width ?? 0
   const height = geo?.height ?? 0
   const cameraOnly = state.draft.cameraOnly
   if (cameraOnly && !state.settings.cameraDeviceId) throw new Error('没有可用的摄像头')
   const output = path.join(session!.dir, `seg-${String(session!.segments.length).padStart(3, '0')}.mp4`)
   const display = geo?.display ?? activeDisplay()
-  if (!session!.quality) session!.quality = await chooseQuality(width, height, display?.refreshRate ?? 0, cameraOnly)
+  let chooseQualityMs = 0
+  if (!session!.quality) {
+    const qStart = Date.now()
+    session!.quality = await chooseQuality(width, height, display?.refreshRate ?? 0, cameraOnly)
+    chooseQualityMs = Date.now() - qStart
+  }
   const { fps, chroma444, cameraMaxPixels } = session!.quality
   let pip: AttemptInput['pip'] = cameraOnly
     ? {
@@ -518,12 +568,15 @@ async function startSegment(): Promise<void> {
         marginPx: 24,
       }
     : (state.recording.cameraEnabled ? pipFor(width, height) : null)
+  let cameraModesMs = 0
   if (pip?.type === 'dshow') {
+    const camStart = Date.now()
     // Camera-only records the camera at its full size; a picture-in-picture is scaled down, so 1080p is plenty.
     const mode = pickCameraMode(
       await cameraModes(pip.device ?? ''),
       cameraOnly ? { wantFps: fps } : { wantFps: Math.min(fps, 30), maxPixels: cameraMaxPixels },
     )
+    cameraModesMs = Date.now() - camStart
     pip = { ...pip, mode }
   }
   const input: AttemptInput = {
@@ -553,17 +606,20 @@ async function startSegment(): Promise<void> {
   if (!attempts.length) throw new Error(`本次录制使用的 ${locked} 已不可用，无法继续录制`)
   let lastError: Error | null = null
   const deadSources = new Set<string>()
+  let failedAttempts = 0
+  let failedAttemptsMs = 0
   for (const attempt of attempts) {
     const video = attempt.request.video
     const sourceKey = video.type === 'ddagrab' ? `ddagrab:${video.adapterIndex ?? 0}` : video.type
     if (deadSources.has(sourceKey)) continue
     const live = new LiveEncode()
+    const attemptStart = Date.now()
     try {
       await live.start(ffmpegBin, attempt.request, pump, log, {
         onUnexpectedExit: (code, stderr) => {
           if (encode !== live) return
           const detail = compactError(stderr) || `ffmpeg 意外退出 (${code ?? 'null'})`
-          log(`recording interrupted: ${detail}`)
+          logEvent('record', 'recording_interrupted', { code, detail }, 'error')
           if (state.recording.status === 'recording') {
             const summary = detail.split('\n').pop() ?? detail
             addWarnings([`录制进程意外中断：${summary}`])
@@ -571,6 +627,7 @@ async function startSegment(): Promise<void> {
           }
         },
       })
+      const ffmpegStartupMs = Date.now() - attemptStart
       encode = live
       session!.segments.push(output)
       session!.backend = attempt.backend
@@ -584,7 +641,22 @@ async function startSegment(): Promise<void> {
       }
       state.recording.backend = backendLabel(attempt.backend)
       const req = attempt.request
-      log(`recording ${attempt.backend}${req.pip?.mode ? ` camera=${req.pip.mode.width}x${req.pip.mode.height}` : ''}${req.video.mode ? ` camera=${req.video.mode.width}x${req.video.mode.height}` : ''}`)
+      logEvent('record', 'segment_start', {
+        sessionId: session!.id,
+        segmentIndex: session!.segments.length - 1,
+        backend: attempt.backend,
+        encoder: req.encoder,
+        capture: req.video.type,
+        width: req.video.width,
+        height: req.video.height,
+        fps: req.fps,
+        chroma444: Boolean(req.chroma444),
+        hasPip: Boolean(req.pip),
+        pipShape: req.pip?.shape ?? null,
+        hasSystem: session!.hasSystem,
+        hasMic: session!.hasMic,
+        startupMs: ffmpegStartupMs,
+      })
       const notes = [...attempt.notes]
       if (process.platform === 'win32' && attempt.backend.startsWith('gdigrab') && !captureExclusion) {
         notes.push('正在使用 GDI 采集。录制条可能被拍进画面；ddagrab（Desktop Duplication）才会排除已设置内容保护的窗口。')
@@ -593,10 +665,27 @@ async function startSegment(): Promise<void> {
       addWarnings(notes)
       segmentStartedAt = Date.now()
       sessionLocked = true
-      return
+      return {
+        backend: attempt.backend,
+        prepareAudioMs,
+        chooseQualityMs,
+        cameraModesMs,
+        failedAttempts,
+        failedAttemptsMs,
+        ffmpegStartupMs,
+        segmentTotalMs: Date.now() - segPrepStart,
+      }
     } catch (error) {
+      const attemptElapsedMs = Date.now() - attemptStart
+      failedAttempts += 1
+      failedAttemptsMs += attemptElapsedMs
       lastError = error instanceof Error ? error : new Error(String(error))
-      log(lastError.message)
+      logEvent('record', 'segment_attempt_failed', {
+        backend: attempt.backend,
+        capture: video.type,
+        elapsedMs: attemptElapsedMs,
+        error: lastError.message,
+      }, 'warn')
       if (video.type === 'ddagrab' && /Parsed_ddagrab|Failed to create D3D11VA|Failed to enumerate DXGI|init_hw_device/i.test(lastError.message)) {
         deadSources.add(sourceKey)
       }
@@ -622,7 +711,7 @@ async function checkRecordingDiskSpace(activeSession: NonNullable<typeof session
       if (!diskAutoStopping) {
         diskAutoStopping = true
         const remain = formatDiskSize(free)
-        log(`disk space critically low (${remain}), auto-stopping recording`)
+        logEvent('disk', 'disk_critical', { freeBytes: free, remain, phase: 'recording' }, 'warn')
         addWarnings([`磁盘剩余空间不足 ${formatDiskSize(DISK_CRITICAL_BYTES)}（仅剩 ${remain}），已自动安全停止录制`])
         state.recording.diskWarning = `空间告急（仅剩 ${remain}），正在停止`
         broadcast()
@@ -635,6 +724,7 @@ async function checkRecordingDiskSpace(activeSession: NonNullable<typeof session
       let changed = false
       if (!activeSession.diskLowWarned) {
         activeSession.diskLowWarned = true
+        logEvent('disk', 'disk_low', { freeBytes: free, remain: formatDiskSize(free), phase: 'recording' }, 'warn')
         addWarnings(['录制期间磁盘剩余空间偏低，建议及时停止并清理空间'])
         changed = true
       }
@@ -915,8 +1005,10 @@ async function onRegionHotkey(): Promise<void> {
 }
 
 async function beginRecording(): Promise<void> {
+  const clickAt = Date.now()
   // A hotkey pressed right after launch must not record before capture backends are known.
   await ready
+  const waitReadyMs = Date.now() - clickAt
   if (state.recording.status !== 'idle') return
   state.error = null
   state.warning = null
@@ -934,19 +1026,24 @@ async function beginRecording(): Promise<void> {
     broadcast()
     return
   }
+  const diskStart = Date.now()
   const free = freeDiskBytes(state.settings.saveDir)
+  const diskCheckMs = Date.now() - diskStart
   const diskLevel = classifyDiskSpace(free)
   if (diskLevel === 'critical' && free !== null) {
+    logEvent('disk', 'disk_critical', { freeBytes: free, phase: 'begin' }, 'warn')
     state.error = `保存路径所在磁盘空间严重不足（仅剩 ${formatDiskSize(free)}），请清理空间或更换保存位置后再录制`
     broadcast()
     return
   }
   if (diskLevel === 'low' && free !== null) {
+    logEvent('disk', 'disk_low', { freeBytes: free, phase: 'begin' }, 'warn')
     addWarnings([`保存路径所在磁盘空间偏低（仅剩 ${formatDiskSize(free)}），建议清理空间以免录满中断`])
   }
   if (state.draft.cameraEnabled && !state.draft.cameraOnly && !state.settings.cameraDeviceId) {
     addWarnings(['未检测到摄像头，将只录制屏幕'])
   }
+  recordClickAt = clickAt
   state.recording = {
     status: 'countdown',
     elapsedMs: 0,
@@ -958,18 +1055,28 @@ async function beginRecording(): Promise<void> {
   }
   if (state.draft.cameraOnly) state.recording.cameraEnabled = true
   broadcast()
+  const winStart = Date.now()
   mainWindow?.minimize()
   showCountdown()
   // Shown during the countdown so the first line can be read before recording starts.
   showPrompter()
+  const countdownWindowMs = Date.now() - winStart
   if (state.settings.prompter.enabled && hasPrompterText() && !captureExclusion) {
     addWarnings(['当前系统不支持从录像中排除窗口，提词器会被录进画面。可以把它放到录制区域之外，或从录制条隐藏'])
   }
+  logEvent('record', 'begin_timing', {
+    mode: state.draft.cameraOnly ? 'camera' : state.draft.mode,
+    waitReadyMs,
+    diskCheckMs,
+    countdownWindowMs,
+    totalMs: Date.now() - clickAt,
+  })
 }
 
 function finishCountdown(): Promise<void> {
   return serializeRec(async () => {
     if (state.recording.status !== 'countdown') return
+    const countdownDoneAt = Date.now()
     closeCountdown()
     const named = stamp()
     const requestedDir = state.settings.saveDir
@@ -1010,17 +1117,37 @@ function finishCountdown(): Promise<void> {
         state.recording.diskWarning = `磁盘空间偏低（仅剩 ${formatDiskSize(free)}）`
         addWarnings([`保存路径所在磁盘空间偏低（仅剩 ${formatDiskSize(free)}），建议清理空间以免录满中断`])
       }
+      const dirAndDiskMs = Date.now() - countdownDoneAt
       state.recording.status = 'recording'
-      await startSegment()
+      const prep = await startSegment()
+      const overlaysStart = Date.now()
       showBar()
       showCursor()
       // Keep the floating bar and the prompter above the cursor overlay.
       if (barWindow && !barWindow.isDestroyed()) barWindow.moveTop()
       if (prompterWindow && !prompterWindow.isDestroyed() && prompterWindow.isVisible()) prompterWindow.moveTop()
       startTicks()
+      const overlaysMs = Date.now() - overlaysStart
       broadcast()
+      logEvent('record', 'prepare_timing', {
+        sessionId: session.id,
+        segmentIndex: 0,
+        reason: 'start',
+        dirAndDiskMs,
+        ...prep,
+        overlaysMs,
+        afterCountdownMs: Date.now() - countdownDoneAt,
+        fromClickMs: recordClickAt ? Date.now() - recordClickAt : null,
+      })
+      recordClickAt = 0
     } catch (error) {
-      log(error instanceof Error ? error.message : String(error))
+      const errMsg = error instanceof Error ? compactError(error.message) : '录制失败'
+      logEvent('record', 'prepare_failed', {
+        reason: 'start',
+        elapsedMs: Date.now() - countdownDoneAt,
+        error: errMsg,
+      }, 'error')
+      recordClickAt = 0
       stopPump()
       closeBar()
       closeCursor()
@@ -1029,7 +1156,7 @@ function finishCountdown(): Promise<void> {
       session = null
       sessionLocked = false
       state.recording.status = 'idle'
-      state.error = error instanceof Error ? compactError(error.message) : '录制失败'
+      state.error = errMsg
       mainWindow?.restore()
       mainWindow?.show()
       broadcast()
@@ -1039,6 +1166,7 @@ function finishCountdown(): Promise<void> {
 
 async function cancelCountdown(): Promise<void> {
   if (state.recording.status !== 'countdown') return
+  recordClickAt = 0
   closeCountdown()
   closePrompter()
   state.recording.status = 'idle'
@@ -1050,8 +1178,16 @@ async function cancelCountdown(): Promise<void> {
 /** Stops the running segment's capture, noting when, so the cursor path can be aligned to it. */
 async function stopEncode(): Promise<void> {
   if (!encode) return
+  const live = encode
+  const segDurMs = segmentStartedAt ? Date.now() - segmentStartedAt : 0
   session?.segmentStops.push(Date.now())
-  await encode.stop()
+  await live.stop()
+  const segStats = parseFfmpegStats(live.stderr)
+  logEvent('record', 'segment_stop', {
+    sessionId: session?.id ?? null,
+    durationMs: segDurMs,
+    ...segStats,
+  })
   encode = null
 }
 
@@ -1076,9 +1212,15 @@ function resumeRecording(): Promise<void> {
     try {
       state.recording.status = 'recording'
       state.recording.paused = false
-      await startSegment()
+      const prep = await startSegment()
       startTicks()
       broadcast()
+      logEvent('record', 'prepare_timing', {
+        sessionId: session.id,
+        segmentIndex: session.segments.length - 1,
+        reason: 'resume',
+        ...prep,
+      })
     } catch (error) {
       state.recording.status = 'paused'
       state.recording.paused = true
@@ -1098,9 +1240,15 @@ function rotateSegment(): Promise<void> {
     await stopEncode()
     stopPump()
     try {
-      await startSegment()
+      const prep = await startSegment()
       startTicks()
       broadcast()
+      logEvent('record', 'prepare_timing', {
+        sessionId: session?.id ?? null,
+        segmentIndex: session ? session.segments.length - 1 : 0,
+        reason: 'rotate',
+        ...prep,
+      })
     } catch (error) {
       state.recording.status = 'paused'
       state.recording.paused = true
@@ -1208,12 +1356,16 @@ function stopRecording(): Promise<void> {
         throw new Error('没有写到磁盘的片段')
       }
       const previewPath = path.join(current.dir, 'preview.mp4')
+      const remuxStart = Date.now()
       const remuxed = await remuxPreview(ffmpegBin, current.segments, previewPath)
+      const remuxMs = Date.now() - remuxStart
       if (remuxed.mode === 'rename') {
-        log('remuxPreview: low disk space, renamed single segment directly to preview.mp4')
+        logEvent('disk', 'remux_zero_copy', { sessionId: current.id, freeBytes: freeDiskBytes(current.dir) }, 'warn')
         addWarnings(['磁盘剩余空间不足，已采用零拷贝模式直接保存录像（拖动进度条可能略慢，可导出为新文件）'])
       }
+      const probeStart = Date.now()
       const info = await probeMedia(ffprobeBin, previewPath)
+      const probeMs = Date.now() - probeStart
       const hasCursorPath = await saveCursorPath(current, info, previewPath, remuxed.renamedFrom)
       // The preview now holds everything; the raw segments would only double the disk use.
       dropSegments(current.segments, current.dir, log)
@@ -1254,8 +1406,28 @@ function stopRecording(): Promise<void> {
       state.view = 'export'
       state.exportJob = { status: 'idle', progress: 0, preset: null, outputPath: null, error: null }
       state.error = null
+      logEvent('record', 'recording_done', {
+        sessionId: current.id,
+        segments: current.segments.length,
+        remuxMode: remuxed.mode,
+        remuxMs,
+        probeMs,
+        durationSec: info.durationSec,
+        sizeBytes: info.sizeBytes,
+        width: info.width,
+        height: info.height,
+        fps: info.fps,
+        videoCodec: info.videoCodec,
+        chroma444: result.chroma444,
+        audioStreams: info.audioStreams,
+        hasSystemAudio,
+        hasMicAudio,
+        hasCursorPath,
+        freeDiskBytes: freeDiskBytes(current.dir),
+      })
     } catch (error) {
       state.error = error instanceof Error ? compactError(error.message) : '封装录像失败'
+      logEvent('record', 'recording_error', { error: state.error }, 'error')
       state.view = 'setup'
     }
     state.recording = {
@@ -1460,11 +1632,25 @@ function registerIpc(): void {
       log,
     }
     const preferred = pickExportEncoder(result, preset)
+    const exportStartedAt = Date.now()
+    logEvent('export', 'export_start', {
+      preset,
+      encoder: preferred,
+      mixAudio: exportOptions.mixAudio,
+      micDenoise: exportOptions.micDenoise?.level ?? 'off',
+      shortsMode: shorts?.mode ?? null,
+      inputDurationSec: result.durationSec,
+      width: result.width,
+      height: result.height,
+      fps: result.fps,
+    })
+    let usedEncoder = preferred
     let job = startExport({ ...exportOptions, encoder: preferred })
     exportJob = job
     let outcome = await job.done
     if (outcome.status === 'error' && preferred !== 'libx264') {
-      log(`硬件加速导出失败，改用软件编码重试 (${outcome.error})`)
+      logEvent('export', 'export_fallback', { from: preferred, to: 'libx264', error: outcome.error }, 'warn')
+      usedEncoder = 'libx264'
       state.exportJob.progress = 0
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('export:progress', 0)
       job = startExport({ ...exportOptions, encoder: 'libx264' })
@@ -1472,6 +1658,19 @@ function registerIpc(): void {
       outcome = await job.done
     }
     exportJob = null
+    const elapsedMs = Date.now() - exportStartedAt
+    const outputBytes = outcome.status === 'done' && fs.existsSync(output) ? fs.statSync(output).size : 0
+    const realtimeFactor = elapsedMs > 0 && result.durationSec > 0 ? Number((result.durationSec / (elapsedMs / 1000)).toFixed(2)) : null
+    logEvent('export', 'export_done', {
+      preset,
+      encoder: usedEncoder,
+      status: outcome.status,
+      elapsedMs,
+      inputDurationSec: result.durationSec,
+      realtimeFactor,
+      outputBytes,
+      error: outcome.status === 'error' ? outcome.error : null,
+    }, outcome.status === 'error' ? 'error' : 'info')
     if (outcome.status === 'done') {
       resultExported = true
       state.exportJob = { ...state.exportJob, status: 'done', progress: 1, error: null }
@@ -1514,6 +1713,17 @@ function registerIpc(): void {
   ipcMain.handle('shell:reveal', (_event, target: string) => {
     if (target && fs.existsSync(target)) shell.showItemInFolder(target)
     else shell.openPath(state.settings.saveDir)
+  })
+  ipcMain.handle('logs:open', async () => {
+    ensureDir(logDir)
+    await shell.openPath(logDir)
+  })
+  ipcMain.on('logs:event', (_event, payload: { category?: LogCategory; event?: string; data?: Record<string, unknown>; level?: LogLevel } | undefined) => {
+    if (!payload || typeof payload.event !== 'string' || !payload.event || payload.event.length > 64) return
+    const validCategories = new Set<LogCategory>(['app', 'record', 'audio', 'export', 'preview', 'disk', 'ui'])
+    if (!payload.category || !validCategories.has(payload.category)) return
+    const level: LogLevel = payload.level === 'warn' || payload.level === 'error' ? payload.level : 'info'
+    logEvent(payload.category, payload.event, payload.data, level)
   })
   ipcMain.handle('nav:setup', () => {
     // Leaving the export page while an export runs would orphan it; keep the page.
@@ -1571,21 +1781,34 @@ function registerIpc(): void {
 
 /** Probes what the ffmpeg build supports and lists audio/video devices. Never rejects. */
 async function loadCapabilities(): Promise<void> {
+  let probeCapsMs = 0
+  let listDevicesMs = 0
   try {
+    const capStart = Date.now()
     caps = await probeCaps(ffmpegBin)
+    probeCapsMs = Date.now() - capStart
     compiledCaps = { ...caps }
     log(`ffmpeg=${ffmpegBin} caps=${JSON.stringify(caps)} helper=${helperPath ?? 'none'}`)
   } catch (error) {
-    log(`ffmpeg 能力探测失败 ${error instanceof Error ? error.message : String(error)}`)
+    log(`ffmpeg 能力探测失败 ${error instanceof Error ? error.message : String(error)}`, 'error')
     state.error = 'ffmpeg 无法运行，暂时不能录制。请重新安装 LightRec。'
   }
   try {
+    const devStart = Date.now()
     await refreshDevices()
+    listDevicesMs = Date.now() - devStart
   } catch (error) {
-    log(`设备列表读取失败 ${error instanceof Error ? error.message : String(error)}`)
+    log(`设备列表读取失败 ${error instanceof Error ? error.message : String(error)}`, 'warn')
   } finally {
     state.devicesLoading = false
-    log('devices loaded')
+    logEvent('app', 'ready', {
+      totalMs: Date.now() - processStartAt,
+      probeCapsMs,
+      listDevicesMs,
+      caps,
+      displays: state.displays.map((d) => ({ width: d.bounds.width, height: d.bounds.height, scale: d.scaleFactor, hz: d.refreshRate, hdr: d.hdr })),
+      devices: { system: state.devices.system.length, mic: state.devices.mic.length, camera: state.devices.camera.length },
+    })
     broadcast()
   }
 }
@@ -1605,8 +1828,21 @@ function scheduleIdleWork(): void {
     if (purged.length) log(`清理了 ${purged.length} 个过期的临时录制目录`)
     void ensureMachine()
   }
+  mainWindow?.webContents.once('did-finish-load', () => {
+    logEvent('app', 'window_loaded', {
+      totalMs: Date.now() - processStartAt,
+      loadMs: windowCreatedAt ? Date.now() - windowCreatedAt : null,
+    })
+  })
   mainWindow?.once('ready-to-show', () => {
-    log('main window ready')
+    logEvent('app', 'window_ready', {
+      totalMs: Date.now() - processStartAt,
+      electronReadyMs: bootTimings.electronReadyMs,
+      resolveBinariesMs: bootTimings.resolveBinariesMs,
+      loadStoreMs: bootTimings.loadStoreMs,
+      createWindowMs: bootTimings.createWindowMs,
+      windowShowDelayMs: windowCreatedAt ? Date.now() - windowCreatedAt : null,
+    })
     setTimeout(run, IDLE_DELAY_MS)
   })
   // Fallback in case the window never reports ready (e.g. a renderer crash).
@@ -1614,11 +1850,27 @@ function scheduleIdleWork(): void {
 }
 
 async function boot(): Promise<void> {
+  const bootStart = Date.now()
+  const electronReadyMs = bootStart - processStartAt
   ffmpegBin = resolveFfmpeg()
   ffprobeBin = resolveFfprobe()
   helperPath = resolveAudioHelper(process.resourcesPath, app.getAppPath())
+  const resolveBinariesMs = Date.now() - bootStart
   storeFile = path.join(app.getPath('userData'), 'settings.json')
-  logFile = path.join(app.getPath('userData'), 'lightrec.log')
+  logDir = path.join(app.getPath('userData'), 'logs')
+  logger = createLogger(logDir)
+  logEvent('app', 'boot', {
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    osRelease: os.release(),
+    cpuCores: os.cpus().length,
+    memGb: Math.round(os.totalmem() / (1024 ** 3)),
+    logDir,
+    electronReadyMs,
+    resolveBinariesMs,
+  })
+  const storeStart = Date.now()
   const persisted = loadPersisted(storeFile, process.platform, app.getPath('videos'))
   lastBackend = persisted.lastBackend ?? null
   state = {
@@ -1633,6 +1885,7 @@ async function boot(): Promise<void> {
     error: null,
     warning: null,
     platform: process.platform,
+    logDir,
     machine: persisted.machine ?? null,
     machineDetecting: false,
     devicesLoading: true,
@@ -1646,6 +1899,7 @@ async function boot(): Promise<void> {
     state.warning = '默认的 D:\\Videos\\LightRec 不可用，已改用视频文件夹'
   }
   ensureRegion()
+  const loadStoreMs = Date.now() - storeStart
   const { session: electronSession } = await import('electron')
   const ses = electronSession.defaultSession
   ses.setPermissionRequestHandler((_wc, permission, callback) => {
@@ -1665,7 +1919,11 @@ async function boot(): Promise<void> {
   )
   registerIpc()
   // The window opens first; capability probing and device listing fill in behind it.
+  const winStart = Date.now()
+  windowCreatedAt = winStart
   createMainWindow()
+  const createWindowMs = Date.now() - winStart
+  bootTimings = { electronReadyMs, resolveBinariesMs, loadStoreMs, createWindowMs }
   registerHotkeys()
   ready = loadCapabilities()
   scheduleIdleWork()
@@ -1678,6 +1936,7 @@ async function boot(): Promise<void> {
   app.on('will-quit', () => {
     globalShortcut.unregisterAll()
     cursorCtl?.stop()
+    logger?.flushSync()
   })
   app.on('before-quit', () => {
     quitting = true
@@ -1693,13 +1952,25 @@ async function boot(): Promise<void> {
     void exportJob?.cancel()
     releaseResult()
     saver.flush()
+    logger?.flushSync()
   })
 }
+
+process.on('uncaughtException', (error) => {
+  logEvent('app', 'uncaught_exception', { message: error.message, stack: error.stack }, 'error')
+  logger?.flushSync()
+})
+
+process.on('unhandledRejection', (reason) => {
+  logEvent('app', 'unhandled_rejection', { reason: reason instanceof Error ? reason.stack ?? reason.message : String(reason) }, 'error')
+  logger?.flushSync()
+})
 
 app.whenReady().then(() => {
   if (!gotLock) return
   boot().catch((error) => {
-    log(error instanceof Error ? error.stack ?? error.message : String(error))
+    log(error instanceof Error ? error.stack ?? error.message : String(error), 'error')
+    logger?.flushSync()
     dialog.showErrorBox('LightRec 无法启动', error instanceof Error ? error.message : String(error))
     app.quit()
   })

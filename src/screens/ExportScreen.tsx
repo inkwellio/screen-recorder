@@ -34,6 +34,7 @@ export function ExportScreen({ state }: { state: AppState }) {
   const [cursorPath, setCursorPath] = useState<CursorPath | null>(null)
   // Stable, so the follow preview loop is not restarted on every render.
   const getVideo = useCallback(() => videoRef.current, [])
+  const syncStatsRef = useRef({ samples: 0, sumAbsMs: 0, maxAbsMs: 0, nudgeCount: 0, seekCount: 0 })
   const result0 = state.result
 
   useEffect(() => {
@@ -68,14 +69,23 @@ export function ExportScreen({ state }: { state: AppState }) {
         return
       }
       if (micAtEnd) return
+      const absMs = Math.abs(mic.currentTime - videoTime) * 1000
+      const stats = syncStatsRef.current
+      stats.samples += 1
+      stats.sumAbsMs += absMs
+      if (absMs > stats.maxAbsMs) stats.maxAbsMs = absMs
       const action = computeMicSync(videoTime, mic.currentTime)
       if (action.kind === 'seek') {
         if (!mic.seeking) {
+          stats.seekCount += 1
           if (mic.playbackRate !== 1) mic.playbackRate = 1
           mic.currentTime = action.targetTime
         }
-      } else if (Math.abs(mic.playbackRate - action.rate) >= 0.001) {
-        mic.playbackRate = action.rate
+      } else {
+        if (action.kind === 'nudge') stats.nudgeCount += 1
+        if (Math.abs(mic.playbackRate - action.rate) >= 0.001) {
+          mic.playbackRate = action.rate
+        }
       }
     }
 
@@ -105,6 +115,17 @@ export function ExportScreen({ state }: { state: AppState }) {
       }
       if (rafId !== null) cancelAnimationFrame(rafId)
       if (mic.playbackRate !== 1) mic.playbackRate = 1
+      const stats = syncStatsRef.current
+      if (stats.samples >= 15) {
+        window.lightrec?.logEvent('preview', 'preview_sync_summary', {
+          samples: stats.samples,
+          avgAbsDriftMs: Math.round(stats.sumAbsMs / stats.samples),
+          maxAbsDriftMs: Math.round(stats.maxAbsMs),
+          nudgeCount: stats.nudgeCount,
+          seekCount: stats.seekCount,
+        })
+      }
+      syncStatsRef.current = { samples: 0, sumAbsMs: 0, maxAbsMs: 0, nudgeCount: 0, seekCount: 0 }
     }
   }, [playing, result0?.previewMicUrl])
 
@@ -199,7 +220,13 @@ export function ExportScreen({ state }: { state: AppState }) {
               }
             }}
             onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-            onError={() => setUnplayable(true)}
+            onError={() => {
+              setUnplayable(true)
+              window.lightrec?.logEvent('preview', 'preview_unplayable', {
+                videoCodec: result.videoCodec,
+                chroma444: result.chroma444,
+              }, 'warn')
+            }}
           />
           {result.previewMicUrl && <audio ref={micAudioRef} src={result.previewMicUrl} preload="auto" hidden />}
           {!playing && (

@@ -250,6 +250,9 @@ export interface DeviceLists {
   camera: DeviceInfo[]
 }
 
+export type LogLevel = 'info' | 'warn' | 'error'
+export type LogCategory = 'app' | 'record' | 'audio' | 'export' | 'preview' | 'disk' | 'ui'
+
 export interface AppState {
   view: AppView
   draft: DraftConfig
@@ -262,6 +265,7 @@ export interface AppState {
   error: string | null
   warning: string | null
   platform: string
+  logDir: string
   /** Detected hardware, or null until the first detection finishes. */
   machine: MachineProfile | null
   machineDetecting: boolean
