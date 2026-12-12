@@ -6,8 +6,10 @@ import { DEFAULT_HOTKEYS, defaultDraft, defaultPrompter, LEGACY_PROMPTER_FONT, P
 /**
  * Bumped when stored values need a one-time migration.
  * 2: prompter default font went from 34px to 26px.
+ * 3: reset auto-picked audio device IDs saved before default-endpoint sorting; add mixAudio.
+ * 4: clear cached gdigrab lastBackend saved when ddagrab filter syntax was broken.
  */
-export const SETTINGS_VERSION = 2
+export const SETTINGS_VERSION = 4
 
 export interface Persisted {
   version?: number
@@ -35,6 +37,7 @@ export function repairSaveDir(saveDir: string, platform: string, videosDir: stri
 
 export function loadPersisted(file: string, platform: string, videosDir: string): Persisted {
   const base: Persisted = {
+    version: SETTINGS_VERSION,
     settings: {
       hotkeys: { ...DEFAULT_HOTKEYS },
       saveDir: defaultSaveDir(platform, videosDir),
@@ -43,6 +46,7 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
       cameraDeviceId: '',
       prompter: defaultPrompter(),
       micDenoise: 'off',
+      mixAudio: true,
     },
     draft: defaultDraft(),
     lastBackend: null,
@@ -62,11 +66,21 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
     if ((raw.version ?? 1) < 2 && settings.prompter.fontSize === LEGACY_PROMPTER_FONT) {
       settings.prompter = { ...settings.prompter, fontSize: PROMPTER_FONT.default }
     }
+    // Earlier versions did not sort the Windows default audio endpoint first, so stale auto-picked
+    // devices reset once to re-pick the real default; v3+ preserves user choices.
+    if ((raw.version ?? 1) < 3) {
+      settings.systemDeviceId = ''
+      settings.micDeviceId = ''
+    }
+    let lastBackend = typeof raw.lastBackend === 'string' ? raw.lastBackend : null
+    if ((raw.version ?? 1) < 4 && lastBackend?.startsWith('gdigrab+')) {
+      lastBackend = null
+    }
     return {
       version: SETTINGS_VERSION,
       settings,
       draft: { ...base.draft, ...raw.draft },
-      lastBackend: typeof raw.lastBackend === 'string' ? raw.lastBackend : null,
+      lastBackend,
       machine: raw.machine && typeof raw.machine === 'object' && typeof raw.machine.fingerprint === 'string' ? raw.machine : null,
     }
   } catch {

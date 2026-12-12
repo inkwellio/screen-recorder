@@ -33,6 +33,7 @@ export function startExport(options: {
   fps?: number
   chroma444?: boolean
   micDenoise?: { streamIndex: number; level: DenoiseLevel; noiseFloorDb?: number } | null
+  mixAudio?: boolean
   shorts?: { width: number; height: number } & ShortsOptions & { follow?: { commandsFile: string; startX: number } }
   /** Working directory for ffmpeg (relative files named in filters, e.g. the follow track). */
   cwd?: string
@@ -48,6 +49,7 @@ export function startExport(options: {
     fps: options.fps,
     chroma444: options.chroma444,
     micDenoise: options.micDenoise,
+    mixAudio: options.mixAudio,
     shorts: options.shorts,
   })
   options.log(`export ${args.join(' ')}`)

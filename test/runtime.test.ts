@@ -42,6 +42,25 @@ describe('audio pump', () => {
     assert.equal(interleave(sys, null, 1), sys)
     assert.equal(interleave(null, null, 3).length, 12)
   })
+
+  it('caps pre-recording queue to 100 ms and keepLatest retains only newest frames', () => {
+    const queue = new ByteQueue()
+    // Push 200 ms of 48 kHz stereo PCM (9600 frames = 38400 bytes), capped at 100 ms (19200 bytes).
+    const big = Buffer.alloc(9600 * 4)
+    for (let i = 0; i < 9600; i += 1) {
+      big.writeInt16LE(i % 30000, i * 4)
+      big.writeInt16LE(-(i % 30000), i * 4 + 2)
+    }
+    queue.push(big)
+    assert.ok(queue.size <= 4800 * 4)
+
+    const small = new ByteQueue(1000)
+    small.push(frames([1, 1], [2, 2], [3, 3], [4, 4], [5, 5]))
+    small.keepLatest(8)
+    assert.equal(small.size, 8)
+    assert.deepEqual(small.readStereo(), [4, 4])
+    assert.deepEqual(small.readStereo(), [5, 5])
+  })
 })
 
 describe('backend preference', () => {
@@ -92,13 +111,44 @@ describe('session folders', () => {
 })
 
 describe('settings store', () => {
-  it('round-trips lastBackend through an atomic write', () => {
+  it('round-trips lastBackend and mixAudio through an atomic write and resets pre-v3 audio devices', () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lightrec-store-')), 'settings.json')
     const base = loadPersisted(file, 'linux', '/videos')
     assert.equal(base.lastBackend, null)
-    savePersisted(file, { ...base, lastBackend: 'ddagrab+nvenc' })
-    assert.equal(loadPersisted(file, 'linux', '/videos').lastBackend, 'ddagrab+nvenc')
+    assert.equal(base.settings.mixAudio, true)
+    savePersisted(file, { ...base, lastBackend: 'ddagrab+nvenc', settings: { ...base.settings, mixAudio: false, systemDeviceId: 'sys-1', micDeviceId: 'mic-1' } })
+    const loaded = loadPersisted(file, 'linux', '/videos')
+    assert.equal(loaded.lastBackend, 'ddagrab+nvenc')
+    assert.equal(loaded.settings.mixAudio, false)
+    assert.equal(loaded.settings.systemDeviceId, 'sys-1')
+    assert.equal(loaded.settings.micDeviceId, 'mic-1')
     assert.ok(!fs.existsSync(`${file}.tmp`))
+
+    // Simulate a v2 settings file with stale auto-picked audio device IDs.
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ version: 2, settings: { systemDeviceId: 'old-sys', micDeviceId: 'old-mic' }, draft: {} }),
+    )
+    const migrated = loadPersisted(file, 'win32', 'C:\\Videos')
+    assert.equal(migrated.settings.systemDeviceId, '')
+    assert.equal(migrated.settings.micDeviceId, '')
+    assert.equal(migrated.settings.mixAudio, true)
+
+    // Simulate a v3 settings file with stale gdigrab lastBackend while keeping v3 audio choices.
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 3,
+        lastBackend: 'gdigrab+nvenc+64fps',
+        settings: { systemDeviceId: 'v3-sys', micDeviceId: 'v3-mic', mixAudio: false },
+        draft: {},
+      }),
+    )
+    const migratedV4 = loadPersisted(file, 'win32', 'C:\\Videos')
+    assert.equal(migratedV4.lastBackend, null)
+    assert.equal(migratedV4.settings.systemDeviceId, 'v3-sys')
+    assert.equal(migratedV4.settings.micDeviceId, 'v3-mic')
+    assert.equal(migratedV4.settings.mixAudio, false)
   })
 
   it('coalesces bursts of saves', async () => {

@@ -28,7 +28,7 @@ export function SetupScreen({ state }: { state: AppState }) {
   const [editing, setEditing] = useState(false)
   const prompter = state.settings.prompter
   const words = scriptLength(prompter.text)
-  const busy = state.recording.status === 'recording' || state.recording.status === 'countdown' || state.recording.status === 'finalizing'
+  const busy = state.recording.status !== 'idle'
   const mode: CaptureMode = draft.mode
   const display = activeDisplay(draft, state.displays)
   const hz = display?.refreshRate ?? 0
@@ -107,6 +107,7 @@ export function SetupScreen({ state }: { state: AppState }) {
             displays={state.displays}
             cameraName={cameraName}
             devicesLoading={loading}
+            recordingActive={busy}
             onPickWindow={() => setPicker(true)}
             onPickRegion={() => void window.lightrec.openRegion()}
           />
@@ -170,7 +171,7 @@ export function SetupScreen({ state }: { state: AppState }) {
                 <span className="icon-blob"><IconAudio /></span>
                 <span>
                   音频
-                  <small>系统声音与麦克风分为两条独立音轨</small>
+                  <small>母版分轨录制，导出时可选合并单轨或保留双轨</small>
                 </span>
               </div>
               <span className="pill">48 kHz · AAC</span>
@@ -369,6 +370,7 @@ function CapturePreview({
   displays,
   cameraName,
   devicesLoading,
+  recordingActive,
   onPickWindow,
   onPickRegion,
 }: {
@@ -376,6 +378,7 @@ function CapturePreview({
   displays: DisplayInfo[]
   cameraName: string
   devicesLoading: boolean
+  recordingActive: boolean
   onPickWindow: () => void
   onPickRegion: () => void
 }) {
@@ -389,7 +392,7 @@ function CapturePreview({
     <div className="preview-wrap">
       <div className={`screen mode-${draft.cameraOnly ? 'camera' : draft.mode}`} style={{ ['--ar' as string]: String(ratio) }}>
         {draft.cameraOnly ? (
-          <CameraPreview deviceName={cameraName} shape="square" enabled={!devicesLoading} className="cam-full" />
+          <CameraPreview deviceName={cameraName} shape="square" enabled={!devicesLoading && !recordingActive} className="cam-full" />
         ) : (
           <>
             <div className="wallpaper" />
@@ -407,7 +410,7 @@ function CapturePreview({
               {draft.mode === 'region' && <span className="corner-marks" aria-hidden />}
               {camera && (
                 <div className={`pip ${draft.pipShape}`} style={pipStyle(draft, frame)}>
-                  <CameraPreview deviceName={cameraName} shape={draft.pipShape} enabled={draft.cameraEnabled && !devicesLoading} className="cam-fill" />
+                  <CameraPreview deviceName={cameraName} shape={draft.pipShape} enabled={draft.cameraEnabled && !devicesLoading && !recordingActive} className="cam-fill" />
                 </div>
               )}
             </div>
@@ -424,6 +427,7 @@ function CameraPreview({ deviceName, enabled, className }: { deviceName: string;
   useEffect(() => {
     if (!enabled) {
       setHasVideo(false)
+      if (videoRef.current) videoRef.current.srcObject = null
       return undefined
     }
     let stream: MediaStream | null = null
@@ -454,6 +458,7 @@ function CameraPreview({ deviceName, enabled, className }: { deviceName: string;
     return () => {
       cancelled = true
       stream?.getTracks().forEach((track) => track.stop())
+      if (videoRef.current) videoRef.current.srcObject = null
     }
   }, [deviceName, enabled])
 

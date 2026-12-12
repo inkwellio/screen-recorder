@@ -145,20 +145,17 @@ function overlayExpr(position: PipPosition, margin: number): string {
   }
 }
 
-function circleFilter(size: number): string {
-  const s = even(size)
-  // Commas inside geq expressions are escaped so the filtergraph parser keeps them.
-  return [
-    `scale=${s}:${s}:force_original_aspect_ratio=increase`,
-    `crop=${s}:${s}`,
-    'format=rgba',
-    "geq=r='r(X\\,Y)':g='g(X\\,Y)':b='b(X\\,Y)':a='if(lte((X-W/2)*(X-W/2)+(Y-H/2)*(Y-H/2)\\,(W/2-1)*(W/2-1))\\,255\\,0)'",
-  ].join(',')
-}
-
-function squareFilter(size: number): string {
-  const s = even(size)
-  return `scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s},format=yuv420p`
+function pipChains(pipIndex: number, pip: PipSource): string[] {
+  const s = even(pip.sizePx)
+  if (pip.shape === 'circle') {
+    // Generate the circular alpha mask once and loop it instead of running geq per frame.
+    return [
+      `[${pipIndex}:v]setpts=PTS-STARTPTS,scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s},format=rgba[pipraw]`,
+      `color=c=black:s=${s}x${s}:r=1,trim=end_frame=1,format=gray,geq=lum='if(lte((X-W/2)*(X-W/2)+(Y-H/2)*(Y-H/2)\\,(W/2-1)*(W/2-1))\\,255\\,0)',loop=-1:size=1:start=0[pipmask]`,
+      '[pipraw][pipmask]alphamerge=shortest=1[pip]',
+    ]
+  }
+  return [`[${pipIndex}:v]setpts=PTS-STARTPTS,scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s},format=yuv420p[pip]`]
 }
 
 function audioChain(inputLabel: string, volume: number, outLabel: string, pan?: string): string {
@@ -220,21 +217,34 @@ export function buildRecordArgs(req: RecordRequest): string[] {
     return current
   }
 
+  // Open slow camera inputs before fast desktop/pipe inputs so every source starts together.
+  let pipIndex: number | null = null
+  if (req.pip) {
+    const pip = req.pip
+    if (pip.type === 'dshow') pipIndex = addInput(dshowCameraOptions(Math.min(req.fps, 30), pip.mode, '512'), `video=${pip.device ?? ''}`)
+    else if (pip.type === 'v4l2') pipIndex = addInput(['-thread_queue_size', '512', '-f', 'v4l2', '-framerate', String(Math.min(req.fps, 30))], pip.device ?? '/dev/video0')
+    else pipIndex = addInput(['-f', 'lavfi'], pip.spec || 'color=c=black:s=320x240:r=30')
+  }
+
   const video = req.video
   if (video.type === 'ddagrab') {
     const w = even(video.width ?? 1920)
     const h = even(video.height ?? 1080)
+    const dda = [
+      `output_idx=${video.outputIndex ?? 0}`,
+      `framerate=${req.fps}`,
+      `draw_mouse=${video.drawMouse === false ? 0 : 1}`,
+      `offset_x=${video.offsetX ?? 0}`,
+      `offset_y=${video.offsetY ?? 0}`,
+      `video_size=${w}x${h}`,
+      'output_fmt=bgra',
+    ].join(':')
     chains.push(
       [
-        `ddagrab=output_idx=${video.outputIndex ?? 0}`,
-        `framerate=${req.fps}`,
-        `draw_mouse=${video.drawMouse === false ? 0 : 1}`,
-        `offset_x=${video.offsetX ?? 0}`,
-        `offset_y=${video.offsetY ?? 0}`,
-        `video_size=${w}x${h}`,
-        'output_fmt=bgra',
+        `ddagrab=${dda}`,
         'hwdownload',
         'format=bgra',
+        'setpts=PTS-STARTPTS',
         'scale=in_range=full:out_range=full:flags=fast_bilinear',
         `format=${pix}[base]`,
       ].join(','),
@@ -255,7 +265,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
       'desktop',
     )
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
+      `[${i}:v]setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   } else if (video.type === 'gdigrab-window') {
     const i = addInput(
@@ -268,7 +278,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
       `title=${video.title ?? ''}`,
     )
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
+      `[${i}:v]setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   } else if (video.type === 'x11grab') {
     const w = even(video.width ?? 1920)
@@ -284,7 +294,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
       x11Url(video.display || ':0', video.offsetX ?? 0, video.offsetY ?? 0),
     )
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
+      `[${i}:v]setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   } else if (video.type === 'dshow' || video.type === 'v4l2') {
     const i =
@@ -298,24 +308,19 @@ export function buildRecordArgs(req: RecordRequest): string[] {
             video.device ?? '/dev/video0',
           )
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
+      `[${i}:v]setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   } else {
     const i = addInput(['-thread_queue_size', '512', '-f', 'lavfi'], video.spec || `testsrc2=size=1280x720:rate=${req.fps}`)
     chains.push(
-      `[${i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
+      `[${i}:v]setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
   }
 
-  let pipIndex: number | null = null
-  if (req.pip) {
-    const pip = req.pip
-    if (pip.type === 'dshow') pipIndex = addInput(dshowCameraOptions(Math.min(req.fps, 30), pip.mode, '512'), `video=${pip.device ?? ''}`)
-    else if (pip.type === 'v4l2') pipIndex = addInput(['-thread_queue_size', '512', '-f', 'v4l2', '-framerate', String(Math.min(req.fps, 30))], pip.device ?? '/dev/video0')
-    else pipIndex = addInput(['-f', 'lavfi'], pip.spec || 'color=c=black:s=320x240:r=30')
-    chains.push(`[${pipIndex}:v]${pip.shape === 'circle' ? circleFilter(pip.sizePx) : squareFilter(pip.sizePx)}[pip]`)
+  if (req.pip && pipIndex !== null) {
+    chains.push(...pipChains(pipIndex, req.pip))
     chains.push(
-      `[base][pip]overlay=${overlayExpr(pip.position, pip.marginPx)}:format=auto,format=${pix},fps=${req.fps}[vout]`,
+      `[base][pip]overlay=${overlayExpr(req.pip.position, req.pip.marginPx)}:format=auto,format=${pix},fps=${req.fps}[vout]`,
     )
   } else {
     chains.push(`[base]fps=${req.fps},format=${pix}[vout]`)
@@ -486,6 +491,8 @@ export function buildExportArgs(options: {
   chroma444?: boolean
   /** Denoise only the microphone stream, at this output audio index. */
   micDenoise?: { streamIndex: number; level: DenoiseLevel; noiseFloorDb?: number } | null
+  /** Mix system audio and microphone into a single audio track instead of keeping two streams. */
+  mixAudio?: boolean
 }): string[] {
   // Shorts is a YouTube upload too: limited range, 4:2:0, at most 60 fps.
   const high = options.preset === 'high' || options.preset === 'shorts'
@@ -504,7 +511,17 @@ export function buildExportArgs(options: {
     '-i', options.input,
     '-map', '0:v:0',
   ]
-  if (options.hasAudio) args.push('-map', '0:a')
+  const micFilter = options.micDenoise ? denoiseFilter(options.micDenoise.level, options.micDenoise.noiseFloorDb) : null
+  if (options.hasAudio && options.mixAudio) {
+    const micIdx = options.micDenoise?.streamIndex ?? 1
+    const sysIdx = micIdx === 0 ? 1 : 0
+    const mixChain = micFilter
+      ? `[0:a:${micIdx}]${micFilter}[mic];[0:a:${sysIdx}][mic]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]`
+      : '[0:a:0][0:a:1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]'
+    args.push('-filter_complex', mixChain, '-map', '[aout]')
+  } else if (options.hasAudio) {
+    args.push('-map', '0:a')
+  }
   args.push(
     '-vf', vf,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', high ? '18' : '6', '-profile:v', keep444 ? 'high444' : 'high', '-pix_fmt', pix,
@@ -514,9 +531,8 @@ export function buildExportArgs(options: {
       ? 'colorprim=bt709:transfer=bt709:colormatrix=bt709'
       : 'colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=on',
   )
-  const micFilter = options.micDenoise ? denoiseFilter(options.micDenoise.level, options.micDenoise.noiseFloorDb) : null
   // Per-stream filter: only the microphone is touched, the system-audio track stays as recorded.
-  if (options.hasAudio && micFilter) args.push(`-filter:a:${options.micDenoise!.streamIndex}`, micFilter)
+  if (options.hasAudio && !options.mixAudio && micFilter) args.push(`-filter:a:${options.micDenoise!.streamIndex}`, micFilter)
   if (options.hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000')
   args.push('-movflags', '+faststart', options.output)
   return args
@@ -549,7 +565,7 @@ export function shortsFilter(options: { width: number; height: number } & Shorts
 }
 
 export function buildConcatArgs(listFile: string, output: string): string[] {
-  return ['-hide_banner', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', output]
+  return ['-hide_banner', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-map', '0', '-c', 'copy', '-movflags', '+faststart', output]
 }
 
 export function concatList(files: string[]): string {

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { resolveFfmpeg, resolveFfprobe } from '../electron/binaries'
-import { remuxPreview } from '../electron/engine'
+import { LiveEncode, remuxPreview } from '../electron/engine'
 import { startExport } from '../electron/export'
 import { followCommands, followTrack, followXAt } from '../shared/cursorPath'
 import { shortsCrop } from '../shared/types'
@@ -283,5 +283,149 @@ describe('ffmpeg pipeline', () => {
     const atStart = await psnrAt(track[0])
     assert.ok(nearTrack > 30, `frame at ${t}s does not match the track position ${expected} (PSNR ${nearTrack})`)
     assert.ok(nearTrack - atStart > 10, `frame still looks like the start position (track ${nearTrack} vs start ${atStart})`)
+  })
+
+  it('LiveEncode waits for encoded frames, ignores intentional stop, and reports unexpected exits', async () => {
+    const cleanFile = path.join(outDir, 'live-clean.mp4')
+    const liveClean = new LiveEncode()
+    let unexpected = 0
+    await liveClean.start(
+      ffmpeg,
+      { ...base(cleanFile, true), pip: null, audio: { type: 'none' } },
+      null,
+      () => undefined,
+      { onUnexpectedExit: () => { unexpected += 1 } },
+    )
+    await liveClean.stop()
+    assert.equal(unexpected, 0)
+    assert.ok(fs.existsSync(cleanFile) && fs.statSync(cleanFile).size > 1000)
+
+    const killedFile = path.join(outDir, 'live-killed.mp4')
+    const liveKilled = new LiveEncode()
+    let exitInfo: { code: number | null; stderr: string } | null = null
+    const exited = new Promise<void>((resolve) => {
+      liveKilled
+        .start(
+          ffmpeg,
+          { ...base(killedFile, true), pip: null, audio: { type: 'none' } },
+          null,
+          () => undefined,
+          {
+            onUnexpectedExit: (code, stderr) => {
+              exitInfo = { code, stderr }
+              resolve()
+            },
+          },
+        )
+        .then(() => {
+          liveKilled.proc?.kill('SIGKILL')
+        })
+        .catch(resolve)
+    })
+    await exited
+    assert.ok(exitInfo !== null)
+  })
+
+  it('LiveEncode rejects early failures and startup timeouts without firing onUnexpectedExit', async () => {
+    const badFile = path.join(outDir, 'live-bad.mp4')
+    const liveBad = new LiveEncode()
+    let unexpected = 0
+    await assert.rejects(
+      () =>
+        liveBad.start(
+          ffmpeg,
+          { ...base(badFile, true), video: { type: 'lavfi', spec: 'nonexistent_filter_xyz' }, pip: null, audio: { type: 'none' } },
+          null,
+          () => undefined,
+          { onUnexpectedExit: () => { unexpected += 1 } },
+        ),
+    )
+    assert.equal(unexpected, 0)
+
+    const slowFile = path.join(outDir, 'live-timeout.mp4')
+    const liveTimeout = new LiveEncode()
+    await assert.rejects(
+      () =>
+        liveTimeout.start(
+          ffmpeg,
+          { ...base(slowFile, true), pip: null, audio: { type: 'none' } },
+          null,
+          () => undefined,
+          { startupTimeoutMs: 1, onUnexpectedExit: () => { unexpected += 1 } },
+        ),
+      /录制启动超时|Nothing was written|Conversion failed|ffmpeg 退出/,
+    )
+    assert.equal(unexpected, 0)
+  })
+
+  it('remuxPreview rejects empty and corrupt segments instead of copying them', async () => {
+    const emptySeg = path.join(outDir, 'empty-seg.mp4')
+    const emptyPreview = path.join(outDir, 'empty-preview.mp4')
+    fs.writeFileSync(emptySeg, Buffer.alloc(0))
+    await assert.rejects(() => remuxPreview(ffmpeg, [emptySeg], emptyPreview), /录制片段为空，未能写入视频数据/)
+    assert.equal(fs.existsSync(emptyPreview), false)
+
+    const corruptSeg = path.join(outDir, 'corrupt-seg.mp4')
+    const corruptPreview = path.join(outDir, 'corrupt-preview.mp4')
+    fs.writeFileSync(corruptSeg, Buffer.from('not-an-mp4-file'))
+    await assert.rejects(() => remuxPreview(ffmpeg, [corruptSeg], corruptPreview))
+    assert.equal(fs.existsSync(corruptPreview), false)
+  })
+
+  it('remuxPreview keeps both audio tracks for single and multi-segment recordings', async () => {
+    const seg0 = path.join(outDir, 'dual-seg-0.mp4')
+    const seg1 = path.join(outDir, 'dual-seg-1.mp4')
+    const r0 = await run(withDuration(buildRecordArgs({ ...base(seg0, true), pip: null }), 0.5))
+    assert.equal(r0.code, 0, r0.stderr.slice(-1500))
+    const r1 = await run(withDuration(buildRecordArgs({ ...base(seg1, true), pip: null }), 0.5))
+    assert.equal(r1.code, 0, r1.stderr.slice(-1500))
+
+    const singlePreview = path.join(outDir, 'dual-single-preview.mp4')
+    await remuxPreview(ffmpeg, [seg0], singlePreview)
+    assert.equal((await probeMedia(ffprobe, singlePreview)).audioStreams, 2)
+
+    const mergedPreview = path.join(outDir, 'dual-merged-preview.mp4')
+    await remuxPreview(ffmpeg, [seg0, seg1], mergedPreview)
+    assert.equal((await probeMedia(ffprobe, mergedPreview)).audioStreams, 2)
+  })
+
+  it('exports a 2-track master as 1 mixed audible track when mixAudio is enabled', async () => {
+    const master = path.join(outDir, 'mix-master.mp4')
+    const req: RecordRequest = {
+      ...base(master, false),
+      pip: null,
+      audio: {
+        type: 'lavfi-pair',
+        system: { spec: 'anullsrc=channel_layout=stereo:sample_rate=48000', volume: 100 },
+        mic: { spec: 'sine=frequency=520:sample_rate=48000', volume: 100 },
+      },
+    }
+    const recorded = await run(withDuration(buildRecordArgs(req), 0.8))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    assert.equal((await probeMedia(ffprobe, master)).audioStreams, 2)
+
+    const mixed = path.join(outDir, 'mix-out.mp4')
+    const exported = await run(
+      buildExportArgs({
+        input: master,
+        output: mixed,
+        preset: 'high',
+        hasAudio: true,
+        mixAudio: true,
+        micDenoise: { streamIndex: 1, level: 'light', noiseFloorDb: -60 },
+      }),
+    )
+    assert.equal(exported.code, 0, exported.stderr.slice(-1500))
+    const info = await probeMedia(ffprobe, mixed)
+    assert.equal(info.audioStreams, 1)
+
+    const levelOut = await new Promise<string>((resolve) => {
+      const child = spawn(ffmpeg, ['-hide_banner', '-i', mixed, '-map', '0:a:0', '-af', 'astats=metadata=1:reset=0', '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] })
+      let text = ''
+      child.stderr.on('data', (buf: Buffer) => { text += buf.toString() })
+      child.on('close', () => resolve(text))
+    })
+    const rms = Number(/RMS level dB:\s*(-?[\d.]+)/.exec(levelOut)?.[1])
+    assert.ok(Number.isFinite(rms) && rms > -30, `expected audible mixed track, got RMS ${rms}`)
   })
 })

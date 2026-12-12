@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { buildAttempts } from '../electron/attempts'
 import { ByteQueue } from '../electron/audio-feed'
 import { parseDshowList, parseWasapiList } from '../electron/devices'
-import { buildExportArgs, buildRecordArgs, concatList, describeResolution, even } from '../electron/plan'
+import { buildConcatArgs, buildExportArgs, buildRecordArgs, concatList, describeResolution, even } from '../electron/plan'
 
 describe('record plan', () => {
   it('builds a Windows ddagrab capture with two audio tracks and a circular camera', () => {
@@ -23,10 +23,10 @@ describe('record plan', () => {
       fragment: true,
     })
     const joined = args.join('\n')
-    assert.match(joined, /ddagrab=output_idx=1/)
-    assert.match(joined, /hwdownload/)
-    assert.match(joined, /video_size=1920x1080/)
+    assert.match(joined, /ddagrab=output_idx=1:framerate=60:draw_mouse=1:offset_x=10:offset_y=20:video_size=1920x1080:output_fmt=bgra,hwdownload/)
     assert.match(joined, /geq=/)
+    assert.match(joined, /loop=-1:size=1:start=0\[pipmask\]/)
+    assert.match(joined, /\[pipraw\]\[pipmask\]alphamerge=shortest=1\[pip\]/)
     assert.match(joined, /pan=stereo\|c0=c2\|c1=c3/)
     assert.match(joined, /volume=0\.85/)
     assert.match(joined, /volume=0\.78/)
@@ -66,6 +66,26 @@ describe('record plan', () => {
     assert.ok(source.includes('pc'))
     assert.match(source.join(' '), /fullrange=on/)
     assert.equal(source.includes('aac'), false)
+
+    const mixed = buildExportArgs({ input: 'in.mp4', output: 'mix.mp4', preset: 'high', hasAudio: true, mixAudio: true })
+    assert.equal(mixed.includes('0:a'), false)
+    assert.ok(mixed.includes('-filter_complex'))
+    assert.match(mixed.join(' '), /\[0:a:0\]\[0:a:1\]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0\.98\[aout\]/)
+    assert.ok(mixed.includes('[aout]'))
+
+    const mixedDenoised = buildExportArgs({
+      input: 'in.mp4',
+      output: 'mix-dn.mp4',
+      preset: 'high',
+      hasAudio: true,
+      mixAudio: true,
+      micDenoise: { streamIndex: 1, level: 'standard', noiseFloorDb: -50 },
+    })
+    assert.equal(mixedDenoised.includes('-filter:a:1'), false)
+    assert.match(mixedDenoised.join(' '), /\[0:a:1\][^;]+\[mic\];\[0:a:0\]\[mic\]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0\.98\[aout\]/)
+
+    assert.ok(buildConcatArgs('list.txt', 'out.mp4').includes('-map'))
+    assert.equal(buildConcatArgs('list.txt', 'out.mp4')[buildConcatArgs('list.txt', 'out.mp4').indexOf('-map') + 1], '0')
   })
 
   it('orders Windows capture attempts with ddagrab before gdigrab', () => {
@@ -94,6 +114,19 @@ describe('record plan', () => {
     assert.equal(ddagrab?.request.video.offsetX, 10)
     const gdi = attempts.find((item) => item.request.video.type === 'gdigrab')
     assert.equal(gdi?.request.video.offsetX, 100)
+
+    const pipArgs = buildRecordArgs({
+      fps: 60,
+      video: { type: 'gdigrab', offsetX: 0, offsetY: 0, width: 1920, height: 1080, drawMouse: true },
+      pip: { type: 'dshow', device: 'Integrated Camera', shape: 'circle', position: 'br', sizePx: 320, marginPx: 24 },
+      audio: { type: 'none' },
+      encoder: 'nvenc',
+      output: 'out.mp4',
+      fragment: true,
+    })
+    const pipCmd = pipArgs.join(' ')
+    assert.ok(pipCmd.indexOf('-f dshow') >= 0 && pipCmd.indexOf('-f gdigrab') >= 0)
+    assert.ok(pipCmd.indexOf('-f dshow') < pipCmd.indexOf('-f gdigrab'), 'slow dshow camera should open before gdigrab')
   })
 })
 
@@ -125,8 +158,9 @@ DirectShow audio devices
 `)
     assert.deepEqual(modernMixed.video, ['Integrated Camera'])
     assert.deepEqual(modernMixed.audio, ['插孔麦克风 (Realtek(R) Audio)'])
-    const wasapi = parseWasapiList('noise [{"id":"{1}","name":"扬声器","flow":"render","default":true},{"id":"{2}","name":"麦克风","flow":"capture"}]')
-    assert.equal(wasapi.system[0].name, '扬声器')
+    const wasapi = parseWasapiList('noise [{"id":"{1}","name":"扬声器","flow":"render","default":false},{"id":"{2}","name":"耳机","flow":"render","default":true},{"id":"{3}","name":"麦克风1","flow":"capture","default":false},{"id":"{4}","name":"麦克风2","flow":"capture","default":true}]')
+    assert.deepEqual(wasapi.system.map((d) => d.name), ['耳机', '扬声器'])
+    assert.deepEqual(wasapi.mic.map((d) => d.name), ['麦克风2', '麦克风1'])
     assert.equal(wasapi.mic[0].kind, 'mic')
     assert.equal(describeResolution(3840, 2160), '原生 4K')
     assert.equal(even(1921), 1920)
