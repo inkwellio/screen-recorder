@@ -247,7 +247,7 @@ export function ExportScreen({ state }: { state: AppState }) {
           <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${bothTracks && mixAudio ? '合并 1 条音轨' : `${tracks.length} 条音轨`}${result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off' ? ` · 麦克风降噪（${DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name}）` : ''}` : '无音频'}</dd></div>
         </dl>
         </div>
-        <Banner error={state.exportJob.error} warning={null} />
+        <Banner error={state.exportJob.error} warning={state.warning} />
         <div className="export-actions">
           {done && (
             <div className="done-card">

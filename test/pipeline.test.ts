@@ -381,12 +381,32 @@ describe('ffmpeg pipeline', () => {
     assert.equal(r1.code, 0, r1.stderr.slice(-1500))
 
     const singlePreview = path.join(outDir, 'dual-single-preview.mp4')
-    await remuxPreview(ffmpeg, [seg0], singlePreview)
+    const singleResult = await remuxPreview(ffmpeg, [seg0], singlePreview, { freeBytes: 10 * 1024 * 1024 * 1024 })
+    assert.equal(singleResult.mode, 'faststart')
     assert.equal((await probeMedia(ffprobe, singlePreview)).audioStreams, 2)
 
     const mergedPreview = path.join(outDir, 'dual-merged-preview.mp4')
-    await remuxPreview(ffmpeg, [seg0, seg1], mergedPreview)
+    const mergedResult = await remuxPreview(ffmpeg, [seg0, seg1], mergedPreview)
+    assert.equal(mergedResult.mode, 'concat')
     assert.equal((await probeMedia(ffprobe, mergedPreview)).audioStreams, 2)
+  })
+
+  it('remuxPreview falls back to zero-copy rename when free disk space is tight', async () => {
+    const seg = path.join(outDir, 'seg-low-disk.mp4')
+    const preview = path.join(outDir, 'low-disk-preview.mp4')
+    const recorded = await run(withDuration(buildRecordArgs({ ...base(seg, true), pip: null }), 0.6))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+
+    const res = await remuxPreview(ffmpeg, [seg], preview, { freeBytes: 1024 })
+    assert.deepEqual(res, { mode: 'rename', renamedFrom: seg })
+    assert.equal(fs.existsSync(seg), false)
+    assert.equal(fs.existsSync(preview), true)
+
+    const info = await probeMedia(ffprobe, preview)
+    assert.equal(info.width, 640)
+    assert.equal(info.height, 360)
+    assert.equal(info.audioStreams, 2)
+    assert.ok(info.durationSec > 0.2, `duration ${info.durationSec}`)
   })
 
   it('exports a 2-track master as 1 mixed audible track when mixAudio is enabled', async () => {

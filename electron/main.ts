@@ -9,12 +9,13 @@ import { resolveAudioHelper, resolveFfmpeg, resolveFfprobe } from './binaries'
 import { startCursorTracker } from './cursor-track'
 import { isLoopbackName, listDevices, pickCameraMode, probeCameraModes, type DeviceCatalog } from './devices'
 import { compactError, LiveEncode, remuxPreview } from './engine'
+import { classifyDiskSpace, DISK_CHECK_INTERVAL_MS, DISK_CRITICAL_BYTES, formatDiskSize, freeDiskBytes, freeDiskBytesAsync } from './disk'
 import { startExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
 import { buildDenoisePreviewArgs, buildNoiseFloorArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, even, micStreamIndex, parseNoiseFloor, type CameraMode, type EncoderKind } from './plan'
 import { runCommand } from './proc'
-import { dropSegments, purgeStaleSessions, removeDir, sessionsRoot } from './sessions'
+import { dropSegments, purgeStaleSessions, removeDir, samePath, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
 import {
   closeWindow,
@@ -91,6 +92,9 @@ let exportJob: ExportHandle | null = null
 let resultExported = false
 let lastBackend: string | null = null
 let tickTimer: NodeJS.Timeout | null = null
+let lastDiskCheckAt = 0
+let diskCheckInFlight = false
+let diskAutoStopping = false
 let segmentStartedAt = 0
 let elapsedBase = 0
 let sessionLocked = false
@@ -124,6 +128,8 @@ let session: {
   cursorSamples: number[]
   /** Wall-clock time each segment's capture was asked to stop, in segment order. */
   segmentStops: number[]
+  /** Avoids repeating the low-disk banner warning during one recording session. */
+  diskLowWarned: boolean
 } | null = null
 
 function log(line: string): void {
@@ -606,8 +612,51 @@ function currentElapsed(): number {
   return elapsedBase
 }
 
+async function checkRecordingDiskSpace(activeSession: NonNullable<typeof session>): Promise<void> {
+  diskCheckInFlight = true
+  try {
+    const free = await freeDiskBytesAsync(activeSession.dir)
+    if (session !== activeSession || state.recording.status !== 'recording') return
+    const level = classifyDiskSpace(free)
+    if (level === 'critical' && free !== null) {
+      if (!diskAutoStopping) {
+        diskAutoStopping = true
+        const remain = formatDiskSize(free)
+        log(`disk space critically low (${remain}), auto-stopping recording`)
+        addWarnings([`磁盘剩余空间不足 ${formatDiskSize(DISK_CRITICAL_BYTES)}（仅剩 ${remain}），已自动安全停止录制`])
+        state.recording.diskWarning = `空间告急（仅剩 ${remain}），正在停止`
+        broadcast()
+        void stopRecording()
+      }
+      return
+    }
+    if (level === 'low' && free !== null) {
+      const label = `磁盘空间偏低（仅剩 ${formatDiskSize(free)}）`
+      let changed = false
+      if (!activeSession.diskLowWarned) {
+        activeSession.diskLowWarned = true
+        addWarnings(['录制期间磁盘剩余空间偏低，建议及时停止并清理空间'])
+        changed = true
+      }
+      if (state.recording.diskWarning !== label) {
+        state.recording.diskWarning = label
+        changed = true
+      }
+      if (changed) broadcast()
+      return
+    }
+    if (level === 'ok' && state.recording.diskWarning) {
+      state.recording.diskWarning = null
+      broadcast()
+    }
+  } finally {
+    diskCheckInFlight = false
+  }
+}
+
 function startTicks(): void {
   stopTicks()
+  lastDiskCheckAt = 0
   tickTimer = setInterval(() => {
     const elapsed = currentElapsed()
     state.recording.elapsedMs = elapsed
@@ -620,6 +669,11 @@ function startTicks(): void {
           /* transparent windows on some Linux setups ignore this */
         }
       }
+    }
+    const now = Date.now()
+    if (session && !diskCheckInFlight && !diskAutoStopping && now - lastDiskCheckAt >= DISK_CHECK_INTERVAL_MS) {
+      lastDiskCheckAt = now
+      void checkRecordingDiskSpace(session)
     }
   }, 200)
 }
@@ -865,6 +919,7 @@ async function beginRecording(): Promise<void> {
   await ready
   if (state.recording.status !== 'idle') return
   state.error = null
+  state.warning = null
   if (!state.draft.cameraOnly && state.draft.mode === 'region' && !state.draft.region) {
     openRegion(true)
     return
@@ -879,8 +934,18 @@ async function beginRecording(): Promise<void> {
     broadcast()
     return
   }
+  const free = freeDiskBytes(state.settings.saveDir)
+  const diskLevel = classifyDiskSpace(free)
+  if (diskLevel === 'critical' && free !== null) {
+    state.error = `保存路径所在磁盘空间严重不足（仅剩 ${formatDiskSize(free)}），请清理空间或更换保存位置后再录制`
+    broadcast()
+    return
+  }
+  if (diskLevel === 'low' && free !== null) {
+    addWarnings([`保存路径所在磁盘空间偏低（仅剩 ${formatDiskSize(free)}），建议清理空间以免录满中断`])
+  }
   if (state.draft.cameraEnabled && !state.draft.cameraOnly && !state.settings.cameraDeviceId) {
-    state.warning = '未检测到摄像头，将只录制屏幕'
+    addWarnings(['未检测到摄像头，将只录制屏幕'])
   }
   state.recording = {
     status: 'countdown',
@@ -889,6 +954,7 @@ async function beginRecording(): Promise<void> {
     micEnabled: state.draft.micEnabled,
     cameraEnabled: state.draft.cameraEnabled && !state.draft.cameraOnly && Boolean(state.settings.cameraDeviceId),
     paused: false,
+    diskWarning: diskLevel === 'low' && free !== null ? `磁盘空间偏低（仅剩 ${formatDiskSize(free)}）` : null,
   }
   if (state.draft.cameraOnly) state.recording.cameraEnabled = true
   broadcast()
@@ -928,10 +994,22 @@ function finishCountdown(): Promise<void> {
       captureRect: null,
       cursorSamples: [],
       segmentStops: [],
+      diskLowWarned: false,
     }
     sessionLocked = false
     elapsedBase = 0
+    diskAutoStopping = false
     try {
+      const free = freeDiskBytes(saveDir)
+      const diskLevel = classifyDiskSpace(free)
+      if (diskLevel === 'critical' && free !== null) {
+        throw new Error(`保存路径所在磁盘空间严重不足（仅剩 ${formatDiskSize(free)}），请清理空间或更换保存位置后再录制`)
+      }
+      if (diskLevel === 'low' && free !== null) {
+        session.diskLowWarned = true
+        state.recording.diskWarning = `磁盘空间偏低（仅剩 ${formatDiskSize(free)}）`
+        addWarnings([`保存路径所在磁盘空间偏低（仅剩 ${formatDiskSize(free)}），建议清理空间以免录满中断`])
+      }
       state.recording.status = 'recording'
       await startSegment()
       showBar()
@@ -1076,8 +1154,9 @@ function cursorPathFile(previewPath: string): string {
  */
 async function saveCursorPath(
   current: NonNullable<typeof session>,
-  info: { width: number; height: number },
+  info: { width: number; height: number; durationSec: number },
   previewPath: string,
+  renamedFrom?: string,
 ): Promise<boolean> {
   try {
     if (!current.captureRect || current.cursorSamples.length < 3) return false
@@ -1087,8 +1166,10 @@ async function saveCursorPath(
     }
     const timings: SegmentTiming[] = []
     for (const [index, segment] of current.segments.entries()) {
-      if (!fs.existsSync(segment) || fs.statSync(segment).size === 0) continue
-      timings.push({ stopWallMs: current.segmentStops[index], durationSec: (await probeMedia(ffprobeBin, segment)).durationSec })
+      const target = renamedFrom && samePath(segment, renamedFrom) ? previewPath : segment
+      if (!fs.existsSync(target) || fs.statSync(target).size === 0) continue
+      const durationSec = target === previewPath ? info.durationSec : (await probeMedia(ffprobeBin, target)).durationSec
+      timings.push({ stopWallMs: current.segmentStops[index], durationSec })
     }
     if (!timings.length) return false
     const cursorPath = mapCursorSamples(current.cursorSamples, timings, current.captureRect, { width: info.width, height: info.height })
@@ -1120,15 +1201,20 @@ function stopRecording(): Promise<void> {
     sessionLocked = false
     segmentStartedAt = 0
     elapsedBase = 0
+    diskAutoStopping = false
     try {
       if (!current || !current.segments.length) {
         if (current) removeDir(current.dir, log)
         throw new Error('没有写到磁盘的片段')
       }
       const previewPath = path.join(current.dir, 'preview.mp4')
-      await remuxPreview(ffmpegBin, current.segments, previewPath)
+      const remuxed = await remuxPreview(ffmpegBin, current.segments, previewPath)
+      if (remuxed.mode === 'rename') {
+        log('remuxPreview: low disk space, renamed single segment directly to preview.mp4')
+        addWarnings(['磁盘剩余空间不足，已采用零拷贝模式直接保存录像（拖动进度条可能略慢，可导出为新文件）'])
+      }
       const info = await probeMedia(ffprobeBin, previewPath)
-      const hasCursorPath = await saveCursorPath(current, info, previewPath)
+      const hasCursorPath = await saveCursorPath(current, info, previewPath, remuxed.renamedFrom)
       // The preview now holds everything; the raw segments would only double the disk use.
       dropSegments(current.segments, current.dir, log)
       releaseResult()
@@ -1173,7 +1259,7 @@ function stopRecording(): Promise<void> {
       state.view = 'setup'
     }
     state.recording = {
-      status: 'idle', elapsedMs: 0, backend: state.recording.backend, micEnabled: state.draft.micEnabled, cameraEnabled: state.draft.cameraEnabled, paused: false,
+      status: 'idle', elapsedMs: 0, backend: state.recording.backend, micEnabled: state.draft.micEnabled, cameraEnabled: state.draft.cameraEnabled, paused: false, diskWarning: null,
     }
     mainWindow?.restore()
     mainWindow?.show()
