@@ -7,6 +7,13 @@ import { ShortsCropOverlay, ShortsPanel } from '../components/ShortsFraming'
 import { followTrack, type CursorPath } from '../../shared/cursorPath'
 import { IconCheck, IconExport, IconFolder, IconPause, IconPlay } from '../components/icons'
 import { formatBytes, formatPlayer, resolutionDetail } from '../lib/format'
+import { computeMicSync } from '../lib/audioSync'
+
+type VideoFrameMetadata = { mediaTime?: number }
+type VideoWithFrameCallback = HTMLVideoElement & {
+  requestVideoFrameCallback?: (cb: (now: number, metadata: VideoFrameMetadata) => void) => number
+  cancelVideoFrameCallback?: (handle: number) => void
+}
 
 const presets: Array<{ id: ExportPreset; title: string; tag: string; desc: string }> = [
   { id: 'high', title: '高画质', tag: 'H.264 · 推荐', desc: '直接上传 YouTube，兼顾清晰度与文件体积' },
@@ -32,9 +39,74 @@ export function ExportScreen({ state }: { state: AppState }) {
   useEffect(() => {
     const mic = micAudioRef.current
     return () => {
-      mic?.pause()
+      if (mic) {
+        mic.pause()
+        mic.playbackRate = 1
+      }
     }
   }, [result0?.previewMicUrl])
+
+  useEffect(() => {
+    if (!playing || !result0?.previewMicUrl) return
+    const video = videoRef.current as VideoWithFrameCallback | null
+    const mic = micAudioRef.current
+    if (!video || !mic) return
+
+    let cancelled = false
+    let rvfcId: number | null = null
+    let rafId: number | null = null
+
+    const syncAt = (videoTime: number) => {
+      if (cancelled || video.paused || video.ended || video.seeking) return
+      const micAtEnd = mic.ended || (Number.isFinite(mic.duration) && mic.duration > 0 && videoTime >= mic.duration - 0.03)
+      if (mic.paused) {
+        if (!micAtEnd && video.readyState >= 2) {
+          mic.playbackRate = 1
+          mic.currentTime = Math.max(0, videoTime)
+          void mic.play().catch(() => undefined)
+        }
+        return
+      }
+      if (micAtEnd) return
+      const action = computeMicSync(videoTime, mic.currentTime)
+      if (action.kind === 'seek') {
+        if (!mic.seeking) {
+          if (mic.playbackRate !== 1) mic.playbackRate = 1
+          mic.currentTime = action.targetTime
+        }
+      } else if (Math.abs(mic.playbackRate - action.rate) >= 0.001) {
+        mic.playbackRate = action.rate
+      }
+    }
+
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      const onFrame = (_now: number, metadata: VideoFrameMetadata) => {
+        if (cancelled) return
+        const mediaTime = typeof metadata?.mediaTime === 'number' && Number.isFinite(metadata.mediaTime)
+          ? metadata.mediaTime
+          : video.currentTime
+        syncAt(mediaTime)
+        rvfcId = video.requestVideoFrameCallback!(onFrame)
+      }
+      rvfcId = video.requestVideoFrameCallback(onFrame)
+    } else {
+      const onRaf = () => {
+        if (cancelled) return
+        syncAt(video.currentTime)
+        rafId = requestAnimationFrame(onRaf)
+      }
+      rafId = requestAnimationFrame(onRaf)
+    }
+
+    return () => {
+      cancelled = true
+      if (rvfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
+        video.cancelVideoFrameCallback(rvfcId)
+      }
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      if (mic.playbackRate !== 1) mic.playbackRate = 1
+    }
+  }, [playing, result0?.previewMicUrl])
 
   useEffect(() => {
     setCursorPath(null)
@@ -87,47 +159,46 @@ export function ExportScreen({ state }: { state: AppState }) {
           <video
             ref={videoRef}
             src={result.previewUrl}
-            onPlay={() => {
-              setPlaying(true)
-              const video = videoRef.current
-              const mic = micAudioRef.current
-              if (mic && video) {
-                mic.currentTime = video.currentTime
-                void mic.play().catch(() => undefined)
-              }
-            }}
+            onPlay={() => setPlaying(true)}
             onPause={() => {
               setPlaying(false)
-              micAudioRef.current?.pause()
-            }}
-            onEnded={() => micAudioRef.current?.pause()}
-            onWaiting={() => micAudioRef.current?.pause()}
-            onPlaying={() => {
-              const video = videoRef.current
               const mic = micAudioRef.current
-              if (mic && video && !video.paused) {
-                if (Math.abs(mic.currentTime - video.currentTime) > 0.15) mic.currentTime = video.currentTime
-                if (mic.paused) void mic.play().catch(() => undefined)
+              if (mic) {
+                mic.pause()
+                mic.playbackRate = 1
+              }
+            }}
+            onEnded={() => {
+              setPlaying(false)
+              const mic = micAudioRef.current
+              if (mic) {
+                mic.pause()
+                mic.playbackRate = 1
+              }
+            }}
+            onWaiting={() => {
+              const mic = micAudioRef.current
+              if (mic) {
+                mic.pause()
+                mic.playbackRate = 1
+              }
+            }}
+            onSeeking={() => {
+              const mic = micAudioRef.current
+              if (mic) {
+                mic.pause()
+                mic.playbackRate = 1
               }
             }}
             onSeeked={() => {
               const video = videoRef.current
               const mic = micAudioRef.current
-              if (mic && video) mic.currentTime = video.currentTime
-            }}
-            onTimeUpdate={(event) => {
-              const video = event.currentTarget
-              setTime(video.currentTime)
-              const mic = micAudioRef.current
-              if (mic && !video.paused) {
-                if (mic.paused) {
-                  mic.currentTime = video.currentTime
-                  void mic.play().catch(() => undefined)
-                } else if (Math.abs(mic.currentTime - video.currentTime) > 0.1) {
-                  mic.currentTime = video.currentTime
-                }
+              if (mic && video) {
+                mic.playbackRate = 1
+                mic.currentTime = video.currentTime
               }
             }}
+            onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
             onError={() => setUnplayable(true)}
           />
           {result.previewMicUrl && <audio ref={micAudioRef} src={result.previewMicUrl} preload="auto" hidden />}
@@ -159,7 +230,10 @@ export function ExportScreen({ state }: { state: AppState }) {
             onChange={(event) => {
               const next = Number(event.target.value)
               if (videoRef.current) videoRef.current.currentTime = next
-              if (micAudioRef.current) micAudioRef.current.currentTime = next
+              if (micAudioRef.current) {
+                micAudioRef.current.playbackRate = 1
+                micAudioRef.current.currentTime = next
+              }
               setTime(next)
             }}
           />
