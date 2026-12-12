@@ -6,6 +6,7 @@ export class ByteQueue {
   private chunks: Buffer[] = []
   private head = 0
   size = 0
+  overflows = 0
 
   constructor(private maxBytes = 4800 * 4) {}
 
@@ -13,7 +14,10 @@ export class ByteQueue {
     if (!buf.length) return
     this.chunks.push(Buffer.from(buf))
     this.size += buf.length
-    if (this.size > this.maxBytes) this.keepLatest(this.maxBytes)
+    if (this.size > this.maxBytes) {
+      this.overflows += 1
+      this.keepLatest(this.maxBytes)
+    }
   }
 
   /** Drops the oldest buffered audio so at most `maxBytes` (whole 4-byte frames) remain. */
@@ -85,6 +89,17 @@ export class ByteQueue {
   }
 }
 
+export interface PumpStats {
+  ticks: number
+  sysUnderflows: number
+  micUnderflows: number
+  sysTrims: number
+  micTrims: number
+  sysOverflows: number
+  micOverflows: number
+  maxTickGapMs: number
+}
+
 export interface PumpHandle {
   channels: 2 | 4
   pipe: { kind: 'fd'; fd: number } | { kind: 'named'; path: string }
@@ -92,6 +107,7 @@ export interface PumpHandle {
   micAlive: boolean
   stdio(): ['pipe', 'pipe', 'pipe']
   arm(proc: ChildProcess): void
+  stats(): PumpStats
   stop(): void
 }
 
@@ -123,6 +139,13 @@ export async function startAudioPump(options: {
   let corked = false
   const sysScratch = wantSystem ? Buffer.alloc(4800 * 4) : null
   const micScratch = wantMic ? Buffer.alloc(4800 * 4) : null
+  let ticks = 0
+  let sysUnderflows = 0
+  let micUnderflows = 0
+  let sysTrims = 0
+  let micTrims = 0
+  let lastTickAt = 0
+  let maxTickGapMs = 0
 
   const flush = () => {
     if (!socket || corked) return
@@ -149,21 +172,25 @@ export async function startAudioPump(options: {
 
   const tick = () => {
     if (!socket || !startedAt) return
-    const should = Math.floor(((Date.now() - startedAt) / 1000) * 48000)
+    const now = Date.now()
+    const should = Math.floor(((now - startedAt) / 1000) * 48000)
     let need = should - writtenFrames
     if (need <= 0) return
     if (need > 4800) need = 4800
+    ticks += 1
+    if (lastTickAt > 0) maxTickGapMs = Math.max(maxTickGapMs, now - lastTickAt)
+    lastTickAt = now
     const bytes = need * 4
     // Missing samples stay zero (silence) when a source falls behind.
     const sys = sysScratch ? sysScratch.subarray(0, bytes) : null
     const mic = micScratch ? micScratch.subarray(0, bytes) : null
     if (sys) {
       sys.fill(0)
-      readSmooth(sysQ, sys)
+      if (readSmooth(sysQ, sys, undefined, () => { sysTrims += 1 }) < bytes) sysUnderflows += 1
     }
     if (mic) {
       mic.fill(0)
-      readSmooth(micQ, mic)
+      if (readSmooth(micQ, mic, undefined, () => { micTrims += 1 }) < bytes) micUnderflows += 1
     }
     writtenFrames += need
     enqueue(sys && mic ? interleave(sys, mic, need) : Buffer.from((sys ?? mic)!))
@@ -176,6 +203,13 @@ export async function startAudioPump(options: {
     micQ.keepLatest(960 * 4)
     startedAt = Date.now()
     writtenFrames = 0
+    ticks = 0
+    sysUnderflows = 0
+    micUnderflows = 0
+    sysTrims = 0
+    micTrims = 0
+    lastTickAt = 0
+    maxTickGapMs = 0
     pending.length = 0
     corked = false
     timer = setInterval(tick, 20)
@@ -246,6 +280,18 @@ export async function startAudioPump(options: {
       armed = true
       if (socket) begin()
     },
+    stats(): PumpStats {
+      return {
+        ticks,
+        sysUnderflows,
+        micUnderflows,
+        sysTrims,
+        micTrims,
+        sysOverflows: sysQ.overflows,
+        micOverflows: micQ.overflows,
+        maxTickGapMs,
+      }
+    },
     stop() {
       stopped = true
       if (timer) clearInterval(timer)
@@ -275,8 +321,11 @@ function stripPrefix(id: string): string {
  * drops 1 stereo frame when buffered audio exceeds `highWaterBytes` (60 ms), and smoothly ramps any brief
  * underflow tail to zero instead of leaving a hard sample step that clicks.
  */
-export function readSmooth(queue: ByteQueue, target: Buffer, highWaterBytes = 2880 * 4): number {
-  if (queue.size > highWaterBytes) queue.read(4)
+export function readSmooth(queue: ByteQueue, target: Buffer, highWaterBytes = 2880 * 4, onTrim?: () => void): number {
+  if (queue.size > highWaterBytes) {
+    queue.read(4)
+    onTrim?.()
+  }
   const copied = queue.readInto(target, target.length)
   if (copied >= 4 && copied < target.length) {
     const lastL = target.readInt16LE(copied - 4)

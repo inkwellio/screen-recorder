@@ -5,6 +5,8 @@ import type {
   ShortsOptions,
   DraftConfig,
   ExportPreset,
+  LogCategory,
+  LogLevel,
   RegionInit,
   RegionRect,
   Settings,
@@ -39,6 +41,8 @@ export interface LightRecBridge {
   /** URL of an A/B clip of the mic track from `start` (seconds); level 'off' gives the raw clip. */
   denoiseClip: (start: number, level: DenoiseLevel) => Promise<string | null>
   revealPath: (target: string) => Promise<void>
+  openLogDir: () => Promise<void>
+  logEvent: (category: LogCategory, event: string, data?: Record<string, unknown>, level?: LogLevel) => void
   backToSetup: () => Promise<void>
   openSettings: () => Promise<void>
   redetectMachine: () => Promise<void>
