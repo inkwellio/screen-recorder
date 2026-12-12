@@ -17,8 +17,10 @@ export function RecordingBar() {
   const camOn = state?.recording.cameraEnabled ?? false
   const hasScript = Boolean(state?.settings.prompter.text.trim())
   const prompterOn = state?.recording.prompterVisible ?? false
+  const diskWarning = state?.recording.diskWarning ?? null
   return (
     <div className="bar-root">
+      {diskWarning && <div className="bar-disk-warn" role="status">{diskWarning}</div>}
       <div className={paused ? 'recbar paused' : 'recbar'}>
         <div className="rec-time">
           <i className={paused ? 'dot paused' : 'dot'} />

@@ -207,6 +207,8 @@ export interface RecordingPublic {
   paused: boolean
   /** The prompter window is currently on screen. */
   prompterVisible?: boolean
+  /** Live low-disk alert shown on the floating recording bar. */
+  diskWarning?: string | null
 }
 
 export interface RecordingResult {

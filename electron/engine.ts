@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import type { PumpHandle } from './audio-feed'
+import { canRemuxFaststart, freeDiskBytes } from './disk'
 import { buildConcatArgs, buildRecordArgs, concatList, type RecordRequest } from './plan'
 import { runCommand, stopProcess } from './proc'
 
@@ -95,12 +96,29 @@ export class LiveEncode {
   }
 }
 
-export async function remuxPreview(ffmpeg: string, segments: string[], previewPath: string): Promise<void> {
+export interface RemuxResult {
+  mode: 'faststart' | 'rename' | 'concat'
+  renamedFrom?: string
+}
+
+export async function remuxPreview(
+  ffmpeg: string,
+  segments: string[],
+  previewPath: string,
+  options?: { freeBytes?: number | null; headroomBytes?: number },
+): Promise<RemuxResult> {
   fs.mkdirSync(path.dirname(previewPath), { recursive: true })
   if (!segments.length) throw new Error('没有可封装的录制片段')
   const valid = segments.filter((file) => fs.existsSync(file) && fs.statSync(file).size > 0)
   if (!valid.length) throw new Error('录制片段为空，未能写入视频数据')
   if (valid.length === 1) {
+    const segSize = fs.statSync(valid[0]).size
+    const freeBytes = options?.freeBytes !== undefined ? options.freeBytes : freeDiskBytes(path.dirname(previewPath))
+    if (!canRemuxFaststart(segSize, freeBytes, options?.headroomBytes)) {
+      fs.rmSync(previewPath, { force: true })
+      fs.renameSync(valid[0], previewPath)
+      return { mode: 'rename', renamedFrom: valid[0] }
+    }
     const copied = await runCommand(
       ffmpeg,
       ['-hide_banner', '-y', '-i', valid[0], '-map', '0', '-c', 'copy', '-movflags', '+faststart', previewPath],
@@ -108,9 +126,13 @@ export async function remuxPreview(ffmpeg: string, segments: string[], previewPa
     )
     if (copied.code !== 0) {
       fs.rmSync(previewPath, { force: true })
+      if (fs.existsSync(valid[0]) && /No space left on device|ENOSPC/i.test(copied.stderr)) {
+        fs.renameSync(valid[0], previewPath)
+        return { mode: 'rename', renamedFrom: valid[0] }
+      }
       throw new Error(compactError(copied.stderr) || '封装录制片段失败')
     }
-    return
+    return { mode: 'faststart' }
   }
   const listFile = path.join(path.dirname(previewPath), 'concat.txt')
   fs.writeFileSync(listFile, concatList(valid))
@@ -119,6 +141,7 @@ export async function remuxPreview(ffmpeg: string, segments: string[], previewPa
     fs.rmSync(previewPath, { force: true })
     throw new Error(compactError(merged.stderr) || '拼接录制片段失败')
   }
+  return { mode: 'concat' }
 }
 
 export function compactError(text: string): string {
