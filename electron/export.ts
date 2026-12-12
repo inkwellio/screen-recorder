@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { compactError } from './engine'
-import { buildExportArgs } from './plan'
+import { buildExportArgs, type EncoderKind } from './plan'
 import type { DenoiseLevel, ExportPreset, ShortsOptions } from '../shared/types'
 
 export type ExportOutcome =
@@ -34,6 +34,7 @@ export function startExport(options: {
   chroma444?: boolean
   micDenoise?: { streamIndex: number; level: DenoiseLevel; noiseFloorDb?: number } | null
   mixAudio?: boolean
+  encoder?: EncoderKind
   shorts?: { width: number; height: number } & ShortsOptions & { follow?: { commandsFile: string; startX: number } }
   /** Working directory for ffmpeg (relative files named in filters, e.g. the follow track). */
   cwd?: string
@@ -50,6 +51,7 @@ export function startExport(options: {
     chroma444: options.chroma444,
     micDenoise: options.micDenoise,
     mixAudio: options.mixAudio,
+    encoder: options.encoder,
     shorts: options.shorts,
   })
   options.log(`export ${args.join(' ')}`)

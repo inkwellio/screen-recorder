@@ -37,16 +37,24 @@ export function PrompterScreen() {
     let last = performance.now()
     // Fractional pixels accumulate here; scrollTop only takes whole pixels.
     let carry = 0
+    let wasAtEnd = false
     const step = (now: number) => {
       const node = scrollRef.current
       if (node) {
         carry += ((now - last) / 1000) * pxPerSecond
         const whole = Math.floor(carry)
         if (whole > 0) {
-          node.scrollTop += whole
+          // Read geometry before writing scrollTop to avoid synchronous layout thrashing.
+          const maxScroll = node.scrollHeight - node.clientHeight
+          const nextTop = node.scrollTop + whole
+          node.scrollTop = nextTop
           carry -= whole
+          const nextAtEnd = nextTop >= maxScroll - 1
+          if (nextAtEnd !== wasAtEnd) {
+            wasAtEnd = nextAtEnd
+            setAtEnd(nextAtEnd)
+          }
         }
-        setAtEnd(node.scrollTop + node.clientHeight >= node.scrollHeight - 1)
       }
       last = now
       frame = requestAnimationFrame(step)

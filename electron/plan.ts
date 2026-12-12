@@ -483,6 +483,28 @@ export function buildDenoisePreviewArgs(options: {
 /** YouTube plays back at most 60 fps, so higher-rate masters are resampled for that preset. */
 export const YOUTUBE_MAX_FPS = 60
 
+function exportEncoderArgs(encoder: EncoderKind, high: boolean, keep444: boolean): string[] {
+  const pix = keep444 ? 'yuv444p' : 'yuv420p'
+  const color = ['-color_range', high ? 'tv' : 'pc', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
+  if (encoder === 'nvenc') {
+    return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', high ? '19' : '12', '-b:v', '0', '-profile:v', keep444 ? 'high444p' : 'high', '-pix_fmt', pix, ...color]
+  }
+  if (encoder === 'qsv' && !keep444) {
+    return ['-c:v', 'h264_qsv', '-preset', 'medium', '-global_quality', high ? '19' : '12', '-pix_fmt', 'yuv420p', ...color]
+  }
+  if (encoder === 'amf' && !keep444) {
+    const qp = high ? '19' : '12'
+    return ['-c:v', 'h264_amf', '-quality', 'balanced', '-rc', 'cqp', '-qp_i', qp, '-qp_p', qp, '-pix_fmt', 'yuv420p', ...color]
+  }
+  return [
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', high ? '18' : '6', '-profile:v', keep444 ? 'high444' : 'high', '-pix_fmt', pix,
+    ...color,
+    '-x264-params', high
+      ? 'colorprim=bt709:transfer=bt709:colormatrix=bt709'
+      : 'colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=on',
+  ]
+}
+
 export function buildExportArgs(options: {
   input: string
   output: string
@@ -498,6 +520,8 @@ export function buildExportArgs(options: {
   micDenoise?: { streamIndex: number; level: DenoiseLevel; noiseFloorDb?: number } | null
   /** Mix system audio and microphone into a single audio track instead of keeping two streams. */
   mixAudio?: boolean
+  /** Video encoder to use (defaults to software libx264). */
+  encoder?: EncoderKind
 }): string[] {
   // Shorts is a YouTube upload too: limited range, 4:2:0, at most 60 fps.
   const high = options.preset === 'high' || options.preset === 'shorts'
@@ -509,7 +533,7 @@ export function buildExportArgs(options: {
     if (!options.shorts) throw new Error('Shorts export needs the master size')
     vf = shortsFilter(options.shorts) + capFps
   } else {
-    vf = [`scale=in_range=full:out_range=${high ? 'tv' : 'full'}:flags=lanczos`, `format=${pix}`].join(',') + capFps
+    vf = [`scale=in_range=full:out_range=${high ? 'tv' : 'full'}:flags=fast_bilinear`, `format=${pix}`].join(',') + capFps
   }
   const args = [
     '-hide_banner', '-y', '-loglevel', 'info', '-progress', 'pipe:1', '-nostats',
@@ -527,15 +551,7 @@ export function buildExportArgs(options: {
   } else if (options.hasAudio) {
     args.push('-map', '0:a')
   }
-  args.push(
-    '-vf', vf,
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', high ? '18' : '6', '-profile:v', keep444 ? 'high444' : 'high', '-pix_fmt', pix,
-    '-color_range', high ? 'tv' : 'pc',
-    '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
-    '-x264-params', high
-      ? 'colorprim=bt709:transfer=bt709:colormatrix=bt709'
-      : 'colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=on',
-  )
+  args.push('-vf', vf, ...exportEncoderArgs(options.encoder ?? 'libx264', high, keep444))
   // Per-stream filter: only the microphone is touched, the system-audio track stays as recorded.
   if (options.hasAudio && !options.mixAudio && micFilter) args.push(`-filter:a:${options.micDenoise!.streamIndex}`, micFilter)
   if (options.hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000')
