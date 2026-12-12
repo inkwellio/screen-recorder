@@ -21,6 +21,8 @@ export interface VideoSource {
   width?: number
   height?: number
   outputIndex?: number
+  /** Explicit DXGI / D3D11VA adapter index for dual-GPU laptops using ddagrab. */
+  adapterIndex?: number
   drawMouse?: boolean
   title?: string
   display?: string
@@ -145,7 +147,7 @@ function overlayExpr(position: PipPosition, margin: number): string {
   }
 }
 
-function pipChains(pipIndex: number, pip: PipSource): string[] {
+function pipChains(pipIndex: number, pip: PipSource, pix: 'yuv420p' | 'yuv444p'): string[] {
   const s = even(pip.sizePx)
   if (pip.shape === 'circle') {
     // Generate the circular alpha mask once and loop it instead of running geq per frame.
@@ -155,7 +157,7 @@ function pipChains(pipIndex: number, pip: PipSource): string[] {
       '[pipraw][pipmask]alphamerge=shortest=1[pip]',
     ]
   }
-  return [`[${pipIndex}:v]setpts=PTS-STARTPTS,scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s},format=yuv420p[pip]`]
+  return [`[${pipIndex}:v]setpts=PTS-STARTPTS,scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s},format=${pix}[pip]`]
 }
 
 function audioChain(inputLabel: string, volume: number, outLabel: string, pan?: string): string {
@@ -206,6 +208,9 @@ function x11Url(display: string, x: number, y: number): string {
 
 export function buildRecordArgs(req: RecordRequest): string[] {
   const args: string[] = ['-hide_banner', '-y', '-loglevel', 'info']
+  if (req.video.type === 'ddagrab' && req.video.adapterIndex !== undefined) {
+    args.push('-init_hw_device', `d3d11va=dda:${req.video.adapterIndex}`, '-filter_hw_device', 'dda')
+  }
   const chains: string[] = []
   let index = 0
   const pix = req.chroma444 ? 'yuv444p' : 'yuv420p'
@@ -318,9 +323,9 @@ export function buildRecordArgs(req: RecordRequest): string[] {
   }
 
   if (req.pip && pipIndex !== null) {
-    chains.push(...pipChains(pipIndex, req.pip))
+    chains.push(...pipChains(pipIndex, req.pip, pix))
     chains.push(
-      `[base][pip]overlay=${overlayExpr(req.pip.position, req.pip.marginPx)}:format=auto,format=${pix},fps=${req.fps}[vout]`,
+      `[base][pip]overlay=${overlayExpr(req.pip.position, req.pip.marginPx)}:format=${req.chroma444 ? 'yuv444' : 'yuv420'},format=${pix},fps=${req.fps}[vout]`,
     )
   } else {
     chains.push(`[base]fps=${req.fps},format=${pix}[vout]`)
@@ -347,7 +352,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
     }
   } else if (audio.type === 'devices' || audio.type === 'lavfi-pair') {
     const addDevice = (kind: 'dshow' | 'pulse' | 'lavfi', spec: string): number => {
-      if (kind === 'dshow') return addInput(['-thread_queue_size', '1024', '-f', 'dshow', '-sample_rate', '48000'], `audio=${spec}`)
+      if (kind === 'dshow') return addInput(['-thread_queue_size', '1024', '-f', 'dshow', '-audio_buffer_size', '50', '-sample_rate', '48000'], `audio=${spec}`)
       if (kind === 'pulse') return addInput(['-thread_queue_size', '1024', '-f', 'pulse'], spec)
       return addInput(['-f', 'lavfi'], spec)
     }

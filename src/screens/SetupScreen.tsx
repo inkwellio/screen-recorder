@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { AppState, CaptureMode, DisplayInfo, DraftConfig, FpsSetting, PipPosition, PipShape, WindowInfo } from '../../shared/types'
-import { HDR_NOTE, resolveFps } from '../../shared/types'
+import { DEFAULT_DEVICE_ID, HDR_NOTE, resolveFps } from '../../shared/types'
 import { autoQuality } from '../../shared/quality'
 import { Banner, Keys, Segmented, Slider, Toggle } from '../components/chrome'
 import { IconAudio, IconCamera, IconCheck, IconClose, IconMic, IconMonitor, IconMouse, IconRegion, IconScript, IconSpeaker, IconText, IconWindow } from '../components/icons'
@@ -19,8 +19,10 @@ export function SetupScreen({ state }: { state: AppState }) {
   const patch = (next: Partial<AppState['draft']>) => void window.lightrec.updateDraft(next)
   const size = captureLabel(draft, state.displays)
   const loading = state.devicesLoading
-  const deviceName = (list: AppState['devices']['mic'], id: string, missing: string) =>
-    list.find((item) => item.id === id)?.name ?? (loading ? '正在读取设备…' : missing)
+  const deviceName = (list: AppState['devices']['mic'], id: string, missing: string) => {
+    if (id === DEFAULT_DEVICE_ID) return list[0] ? `默认 · ${list[0].name}` : (loading ? '正在读取设备…' : missing)
+    return list.find((item) => item.id === id)?.name ?? (loading ? '正在读取设备…' : missing)
+  }
   const micName = deviceName(state.devices.mic, state.settings.micDeviceId, '未检测到麦克风')
   const systemName = deviceName(state.devices.system, state.settings.systemDeviceId, '默认输出设备')
   const cameraName = deviceName(state.devices.camera, state.settings.cameraDeviceId, '未检测到摄像头')

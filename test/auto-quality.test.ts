@@ -42,11 +42,19 @@ describe('machine tier', () => {
 })
 
 describe('auto quality', () => {
-  it('follows a 144 Hz display up to 120 fps on a high-tier machine', () => {
+  it('follows a 144 Hz display at 120 fps on a high-tier machine while keeping preview-compatible 4:2:0', () => {
     const q = autoQuality(profile({ h264: ['nvenc'], nvenc444: true }), { width: 2560, height: 1440, refreshRate: 144 })
     assert.equal(q.fps, 120)
-    assert.equal(q.chroma444, true)
+    assert.equal(q.chroma444, false)
     assert.match(q.reasons.join(), /NVIDIA/)
+  })
+
+  it('snaps intermediate refresh rates like 64 Hz or 75 Hz to 60 fps to avoid export frame-drop judder', () => {
+    for (const hz of [64, 75]) {
+      const q = autoQuality(profile({ h264: ['nvenc'], nvenc444: true }), { width: 2560, height: 1600, refreshRate: hz })
+      assert.equal(q.fps, 60)
+      assert.match(q.reasons.join(), /60 fps/)
+    }
   })
 
   it('keeps 60 fps on a 144 Hz display when the machine is only medium', () => {

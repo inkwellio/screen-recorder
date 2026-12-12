@@ -79,6 +79,9 @@ export interface DeviceInfo {
   kind: 'system' | 'mic' | 'camera'
 }
 
+/** Sentinel device ID that always follows Windows' current default audio endpoint. */
+export const DEFAULT_DEVICE_ID = 'default'
+
 export interface WindowInfo {
   id: string
   name: string

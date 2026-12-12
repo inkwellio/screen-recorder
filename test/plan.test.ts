@@ -127,6 +127,21 @@ describe('record plan', () => {
     const pipCmd = pipArgs.join(' ')
     assert.ok(pipCmd.indexOf('-f dshow') >= 0 && pipCmd.indexOf('-f gdigrab') >= 0)
     assert.ok(pipCmd.indexOf('-f dshow') < pipCmd.indexOf('-f gdigrab'), 'slow dshow camera should open before gdigrab')
+
+    const ddaAdapter1 = buildRecordArgs({
+      fps: 60,
+      video: { type: 'ddagrab', outputIndex: 0, adapterIndex: 1, width: 1920, height: 1080, drawMouse: true },
+      audio: { type: 'devices', system: null, mic: { kind: 'dshow', device: 'Mic', volume: 100 } },
+      encoder: 'nvenc',
+      output: 'out.mp4',
+      fragment: true,
+      chroma444: true,
+      pip: { type: 'dshow', device: 'Cam', shape: 'square', position: 'br', sizePx: 300, marginPx: 20 },
+    }).join(' ')
+    assert.match(ddaAdapter1, /-init_hw_device d3d11va=dda:1 -filter_hw_device dda/)
+    assert.match(ddaAdapter1, /format=yuv444p\[pip\]/)
+    assert.match(ddaAdapter1, /overlay=[^,]+:format=yuv444/)
+    assert.match(ddaAdapter1, /-f dshow -audio_buffer_size 50 -sample_rate 48000/)
   })
 })
 

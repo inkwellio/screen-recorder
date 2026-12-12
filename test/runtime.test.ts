@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { preferBackend } from '../electron/attempts'
-import { ByteQueue, interleave } from '../electron/audio-feed'
+import { ByteQueue, interleave, readSmooth } from '../electron/audio-feed'
 import { progressFromLine } from '../electron/export'
 import { dropSegments, purgeStaleSessions } from '../electron/sessions'
 import { debouncedSaver, loadPersisted, savePersisted } from '../electron/store'
@@ -60,6 +60,30 @@ describe('audio pump', () => {
     assert.equal(small.size, 8)
     assert.deepEqual(small.readStereo(), [4, 4])
     assert.deepEqual(small.readStereo(), [5, 5])
+  })
+
+  it('readSmooth trims 1 frame above highWaterBytes and fades brief underflows smoothly', () => {
+    const q = new ByteQueue(1000)
+    q.push(frames([10, 10], [20, 20], [30, 30], [40, 40]))
+    const out = Buffer.alloc(12)
+    // highWaterBytes=12 means size (16) > 12, so 1 frame ([10, 10]) is dropped first.
+    readSmooth(q, out, 12)
+    assert.deepEqual(
+      [0, 1, 2, 3, 4, 5].map((i) => out.readInt16LE(i * 2)),
+      [20, 20, 30, 30, 40, 40],
+    )
+
+    // Underflow: 1 frame available for a 4-frame buffer fades smoothly toward 0 instead of snapping.
+    q.push(frames([1000, -1000]))
+    const under = Buffer.alloc(16)
+    const copied = readSmooth(q, under)
+    assert.equal(copied, 4)
+    const l0 = under.readInt16LE(0)
+    const l1 = under.readInt16LE(4)
+    const l2 = under.readInt16LE(8)
+    const l3 = under.readInt16LE(12)
+    assert.equal(l0, 1000)
+    assert.ok(l1 > l2 && l2 > l3 && l3 > 0, `expected smooth ramp down, got ${[l0, l1, l2, l3]}`)
   })
 })
 
@@ -124,31 +148,39 @@ describe('settings store', () => {
     assert.equal(loaded.settings.micDeviceId, 'mic-1')
     assert.ok(!fs.existsSync(`${file}.tmp`))
 
-    // Simulate a v2 settings file with stale auto-picked audio device IDs.
+    // Simulate a v2 settings file with stale auto-picked audio device IDs and gdigrab cache.
     fs.writeFileSync(
       file,
-      JSON.stringify({ version: 2, settings: { systemDeviceId: 'old-sys', micDeviceId: 'old-mic' }, draft: {} }),
+      JSON.stringify({ version: 2, lastBackend: 'gdigrab+nvenc+64fps', settings: { systemDeviceId: 'old-sys', micDeviceId: 'old-mic' }, draft: {} }),
     )
     const migrated = loadPersisted(file, 'win32', 'C:\\Videos')
-    assert.equal(migrated.settings.systemDeviceId, '')
-    assert.equal(migrated.settings.micDeviceId, '')
+    assert.equal(migrated.lastBackend, null)
+    assert.equal(migrated.settings.systemDeviceId, 'default')
+    assert.equal(migrated.settings.micDeviceId, 'default')
     assert.equal(migrated.settings.mixAudio, true)
 
-    // Simulate a v3 settings file with stale gdigrab lastBackend while keeping v3 audio choices.
+    // Simulate a v4 settings file on Windows: audio devices migrate once to 'default',
+    // and stale gdigrab lastBackend stays cleared on < v4.
     fs.writeFileSync(
       file,
       JSON.stringify({
-        version: 3,
-        lastBackend: 'gdigrab+nvenc+64fps',
-        settings: { systemDeviceId: 'v3-sys', micDeviceId: 'v3-mic', mixAudio: false },
+        version: 4,
+        lastBackend: 'ddagrab:1+nvenc+60fps',
+        settings: { systemDeviceId: 'v4-sys', micDeviceId: 'v4-mic', mixAudio: false },
         draft: {},
       }),
     )
-    const migratedV4 = loadPersisted(file, 'win32', 'C:\\Videos')
-    assert.equal(migratedV4.lastBackend, null)
-    assert.equal(migratedV4.settings.systemDeviceId, 'v3-sys')
-    assert.equal(migratedV4.settings.micDeviceId, 'v3-mic')
-    assert.equal(migratedV4.settings.mixAudio, false)
+    const migratedV5 = loadPersisted(file, 'win32', 'C:\\Videos')
+    assert.equal(migratedV5.lastBackend, 'ddagrab:1+nvenc+60fps')
+    assert.equal(migratedV5.settings.systemDeviceId, 'default')
+    assert.equal(migratedV5.settings.micDeviceId, 'default')
+    assert.equal(migratedV5.settings.mixAudio, false)
+
+    // v5 preserves explicit user audio device selections.
+    savePersisted(file, { ...migratedV5, settings: { ...migratedV5.settings, systemDeviceId: 'custom-sys', micDeviceId: 'custom-mic' } })
+    const keptV5 = loadPersisted(file, 'win32', 'C:\\Videos')
+    assert.equal(keptV5.settings.systemDeviceId, 'custom-sys')
+    assert.equal(keptV5.settings.micDeviceId, 'custom-mic')
   })
 
   it('coalesces bursts of saves', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { AppState, DeviceInfo, Hotkeys } from '../../shared/types'
+import { DEFAULT_DEVICE_ID, type AppState, type DeviceInfo, type Hotkeys } from '../../shared/types'
 import { Keys } from '../components/chrome'
 import { IconAudio, IconCamera, IconChip, IconFolder, IconHotkey, IconMic, IconSave, IconSpeaker } from '../components/icons'
 import { Select } from '../components/Select'
@@ -40,6 +40,18 @@ export function SettingsScreen({ state }: { state: AppState }) {
     { key: 'stop', label: '停止录制', desc: '结束录制并进入导出' },
     { key: 'region', label: '选择区域', desc: '打开框选浮层，重新划定录制区域' },
   ]
+
+  const withDefault = (kind: 'system' | 'mic', list: DeviceInfo[]): DeviceInfo[] => {
+    if (state.platform !== 'win32' || (!list.length && state.devicesLoading)) return list
+    const head: DeviceInfo = {
+      id: DEFAULT_DEVICE_ID,
+      name: list[0] ? `跟随系统默认（${list[0].name}）` : '跟随系统默认',
+      kind,
+    }
+    return [head, ...list]
+  }
+  const systemDevices = withDefault('system', state.devices.system)
+  const micDevices = withDefault('mic', state.devices.mic)
 
   return (
     <main className="settings">
@@ -114,7 +126,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
             <DeviceSelect
               label="系统声音（输出设备）"
               value={state.settings.systemDeviceId}
-              devices={state.devices.system}
+              devices={systemDevices}
               loading={state.devicesLoading}
               icon={<IconSpeaker />}
               onChange={(systemDeviceId) => void window.lightrec.updateSettings({ systemDeviceId })}
@@ -122,7 +134,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
             <DeviceSelect
               label="麦克风（输入设备）"
               value={state.settings.micDeviceId}
-              devices={state.devices.mic}
+              devices={micDevices}
               loading={state.devicesLoading}
               icon={<IconMic />}
               onChange={(micDeviceId) => void window.lightrec.updateSettings({ micDeviceId })}

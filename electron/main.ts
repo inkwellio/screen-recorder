@@ -38,7 +38,7 @@ import type {
   RegionRect,
   Settings,
 } from '../shared/types'
-import { type DenoiseLevel, type ShortsOptions, defaultPrompterBounds, shortsCrop, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
+import { DEFAULT_DEVICE_ID, type DenoiseLevel, type ShortsOptions, defaultPrompterBounds, shortsCrop, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
 import { autoQuality, type MachineProfile } from '../shared/quality'
 import { followCommands, followTrack, mapCursorSamples, type CursorPath, type SegmentTiming } from '../shared/cursorPath'
 import { detectMachine, gpuNameFrom, machineFingerprint } from './machine'
@@ -300,9 +300,16 @@ function ensureRegion(): void {
 }
 
 function ensureDevices(): void {
+  const pickAudio = (current: string, list: DeviceInfo[]) => {
+    if (process.platform === 'win32') {
+      if (!current || current === DEFAULT_DEVICE_ID) return DEFAULT_DEVICE_ID
+      return list.some((item) => item.id === current) ? current : DEFAULT_DEVICE_ID
+    }
+    return current && list.some((item) => item.id === current) ? current : list[0]?.id ?? ''
+  }
   const pick = (current: string, list: DeviceInfo[]) => (current && list.some((item) => item.id === current) ? current : list[0]?.id ?? '')
-  state.settings.systemDeviceId = pick(state.settings.systemDeviceId, state.devices.system)
-  state.settings.micDeviceId = pick(state.settings.micDeviceId, state.devices.mic)
+  state.settings.systemDeviceId = pickAudio(state.settings.systemDeviceId, state.devices.system)
+  state.settings.micDeviceId = pickAudio(state.settings.micDeviceId, state.devices.mic)
   state.settings.cameraDeviceId = pick(state.settings.cameraDeviceId, state.devices.camera)
 }
 
@@ -385,7 +392,8 @@ function deviceAudio(kind: 'system' | 'mic', volume: number): { kind: 'dshow' | 
   }
   let name = id.startsWith('dshow:') ? id.slice('dshow:'.length) : ''
   if (!name) {
-    const friendly = (kind === 'system' ? state.devices.system : state.devices.mic).find((item) => item.id === id)?.name ?? ''
+    const list = kind === 'system' ? state.devices.system : state.devices.mic
+    const friendly = id === DEFAULT_DEVICE_ID ? list[0]?.name ?? '' : list.find((item) => item.id === id)?.name ?? ''
     name = catalog.dshowAudio.find((candidate) => looseMatch(candidate, friendly))
       ?? catalog.dshowAudio.find((candidate) => (kind === 'system' ? isLoopbackName(candidate) : !isLoopbackName(candidate)))
       ?? ''

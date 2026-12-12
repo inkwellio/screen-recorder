@@ -142,6 +142,17 @@ function videoSources(input: AttemptInput): VideoSource[] {
         height: input.height,
         drawMouse: input.drawMouse,
       })
+      // On dual-GPU laptops the display may sit on DXGI adapter 1 rather than adapter 0.
+      sources.push({
+        type: 'ddagrab',
+        outputIndex: input.outputIndex,
+        adapterIndex: 1,
+        offsetX: input.relativeX,
+        offsetY: input.relativeY,
+        width: input.width,
+        height: input.height,
+        drawMouse: input.drawMouse,
+      })
     }
     sources.push({
       type: 'gdigrab',
@@ -173,7 +184,8 @@ function pipVariants(input: AttemptInput): Array<AttemptInput['pip']> {
 }
 
 export function backendKey(video: VideoSource, plan: { encoder: EncoderKind; chroma444: boolean; fps: number }): string {
-  return [video.type, plan.encoder === 'libx264' ? '' : plan.encoder, plan.chroma444 ? '444' : '', `${plan.fps}fps`].filter(Boolean).join('+')
+  const source = video.type === 'ddagrab' && video.adapterIndex !== undefined ? `ddagrab:${video.adapterIndex}` : video.type
+  return [source, plan.encoder === 'libx264' ? '' : plan.encoder, plan.chroma444 ? '444' : '', `${plan.fps}fps`].filter(Boolean).join('+')
 }
 
 export function buildAttempts(input: AttemptInput): Attempt[] {
@@ -208,7 +220,7 @@ export function buildAttempts(input: AttemptInput): Attempt[] {
 export function backendLabel(backend: string): string {
   const [source, ...rest] = backend.split('+')
   const encoder = rest.find((part) => part.includes('nvenc') || part.includes('qsv') || part.includes('amf'))
-  const parts = [source]
+  const parts = [source.replace(/:\d+$/, '')]
   if (encoder) parts.push(encoder.startsWith('hevc_') ? `HEVC ${encoder.slice(5).toUpperCase()}` : encoder.toUpperCase())
   if (rest.includes('444')) parts.push('4:4:4')
   return parts.join(' · ')
