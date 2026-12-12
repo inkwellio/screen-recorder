@@ -20,7 +20,7 @@ export function registerMediaScheme(): void {
   ])
 }
 
-const CONTENT_TYPES: Record<string, string> = { '.mp4': 'video/mp4', '.wav': 'audio/wav' }
+const CONTENT_TYPES: Record<string, string> = { '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.wav': 'audio/wav' }
 
 /**
  * Serves the recording preview (and its denoise A/B clips) to the renderer. Only the files

@@ -7,17 +7,35 @@ export class ByteQueue {
   private head = 0
   size = 0
 
-  constructor(private maxBytes = 48000 * 4) {}
+  constructor(private maxBytes = 4800 * 4) {}
 
   push(buf: Buffer): void {
     if (!buf.length) return
     this.chunks.push(Buffer.from(buf))
     this.size += buf.length
-    while (this.size > this.maxBytes && this.chunks.length > 1) {
-      const avail = this.chunks[0].length - this.head
-      this.size -= avail
-      this.chunks.shift()
-      this.head = 0
+    if (this.size > this.maxBytes) this.keepLatest(this.maxBytes)
+  }
+
+  /** Drops the oldest buffered audio so at most `maxBytes` (whole 4-byte frames) remain. */
+  keepLatest(maxBytes: number): void {
+    const target = Math.max(0, maxBytes - (maxBytes % 4))
+    let drop = this.size - target
+    if (drop <= 0) return
+    const rem = (this.size - drop) % 4
+    if (rem !== 0) drop = Math.min(this.size, drop + rem)
+    while (drop > 0 && this.chunks.length) {
+      const front = this.chunks[0]
+      const avail = front.length - this.head
+      if (avail <= drop) {
+        this.chunks.shift()
+        this.head = 0
+        this.size -= avail
+        drop -= avail
+      } else {
+        this.head += drop
+        this.size -= drop
+        drop = 0
+      }
     }
   }
 
@@ -145,9 +163,12 @@ export async function startAudioPump(options: {
   const begin = () => {
     if (!socket) return
     if (timer) clearInterval(timer)
+    sysQ.keepLatest(960 * 4)
+    micQ.keepLatest(960 * 4)
     startedAt = Date.now()
     writtenFrames = 0
     pending.length = 0
+    corked = false
     timer = setInterval(tick, 20)
   }
 

@@ -167,6 +167,8 @@ export interface Settings {
   cameraDeviceId: string
   prompter: PrompterSettings
   micDenoise: DenoiseLevel
+  /** Mix system audio and microphone into one output track on export. */
+  mixAudio: boolean
 }
 
 export interface DraftConfig {
@@ -209,6 +211,9 @@ export interface RecordingResult {
   filename: string
   previewPath: string
   previewUrl: string
+  /** Extracted mic-only stream for in-app dual-track preview playback. */
+  previewMicPath?: string
+  previewMicUrl?: string
   directory: string
   width: number
   height: number

@@ -10,8 +10,11 @@ export function startCursorTracker(options: {
 }): { stop: () => void } {
   if (options.platform === 'win32' && options.helperPath) {
     const child: ChildProcess = spawn(options.helperPath, ['mouse'], {
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'ignore'],
       windowsHide: true,
+    })
+    child.on('error', () => {
+      /* helper failed to start; keep main process alive */
     })
     const rl = readline.createInterface({ input: child.stdout! })
     rl.on('line', (line) => {
@@ -28,7 +31,11 @@ export function startCursorTracker(options: {
     return {
       stop() {
         rl.close()
-        child.kill()
+        try {
+          child.kill()
+        } catch {
+          /* already gone */
+        }
       },
     }
   }

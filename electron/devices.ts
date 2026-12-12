@@ -48,21 +48,30 @@ export function parseWasapiList(text: string): { system: DeviceInfo[]; mic: Devi
   const start = text.indexOf('[')
   const end = text.lastIndexOf(']')
   if (start < 0 || end < start) return { system: [], mic: [] }
-  let parsed: Array<{ id?: string; name?: string; flow?: string }> = []
+  let parsed: Array<{ id?: string; name?: string; flow?: string; default?: boolean }> = []
   try {
-    parsed = JSON.parse(text.slice(start, end + 1)) as Array<{ id?: string; name?: string; flow?: string }>
+    parsed = JSON.parse(text.slice(start, end + 1)) as Array<{ id?: string; name?: string; flow?: string; default?: boolean }>
   } catch {
     return { system: [], mic: [] }
   }
-  const system: DeviceInfo[] = []
-  const mic: DeviceInfo[] = []
+  const system: Array<DeviceInfo & { isDefault: boolean }> = []
+  const mic: Array<DeviceInfo & { isDefault: boolean }> = []
   for (const item of parsed) {
     if (!item.id || !item.name) continue
-    const info: DeviceInfo = { id: item.id, name: item.name, kind: item.flow === 'render' ? 'system' : 'mic' }
+    const info: DeviceInfo & { isDefault: boolean } = {
+      id: item.id,
+      name: item.name,
+      kind: item.flow === 'render' ? 'system' : 'mic',
+      isDefault: Boolean(item.default),
+    }
     if (item.flow === 'render') system.push(info)
     else if (item.flow === 'capture') mic.push(info)
   }
-  return { system, mic }
+  const byDefault = (list: Array<DeviceInfo & { isDefault: boolean }>): DeviceInfo[] => [
+    ...list.filter((item) => item.isDefault).map(({ isDefault: _, ...info }) => info),
+    ...list.filter((item) => !item.isDefault).map(({ isDefault: _, ...info }) => info),
+  ]
+  return { system: byDefault(system), mic: byDefault(mic) }
 }
 
 export function isLoopbackName(name: string): boolean {

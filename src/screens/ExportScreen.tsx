@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DENOISE_LEVELS, SHORTS_SIZE, shortsCrop, type AppState, type ExportPreset, type ShortsOptions } from '../../shared/types'
-import { Banner } from '../components/chrome'
+import { Banner, Segmented } from '../components/chrome'
 import { DenoiseControl } from '../components/DenoiseControl'
 import { ShortsCropOverlay, ShortsPanel } from '../components/ShortsFraming'
 import { followTrack, type CursorPath } from '../../shared/cursorPath'
@@ -16,6 +16,7 @@ const presets: Array<{ id: ExportPreset; title: string; tag: string; desc: strin
 export function ExportScreen({ state }: { state: AppState }) {
   const result = state.result
   const videoRef = useRef<HTMLVideoElement>(null)
+  const micAudioRef = useRef<HTMLAudioElement>(null)
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [preset, setPreset] = useState<ExportPreset>(state.exportJob.preset ?? 'high')
@@ -26,6 +27,13 @@ export function ExportScreen({ state }: { state: AppState }) {
   // Stable, so the follow preview loop is not restarted on every render.
   const getVideo = useCallback(() => videoRef.current, [])
   const result0 = state.result
+
+  useEffect(() => {
+    const mic = micAudioRef.current
+    return () => {
+      mic?.pause()
+    }
+  }, [result0?.previewMicUrl])
 
   useEffect(() => {
     setCursorPath(null)
@@ -62,6 +70,8 @@ export function ExportScreen({ state }: { state: AppState }) {
     else node.pause()
   }
   const tracks = [result.hasSystemAudio && '系统声音', result.hasMicAudio && '麦克风'].filter(Boolean) as string[]
+  const bothTracks = result.hasSystemAudio && result.hasMicAudio
+  const mixAudio = state.settings.mixAudio ?? true
   // Mirrors the naming in the main process (a -2, -3 … suffix is added if the file exists).
   const outName = `${result.filename.replace(/\.mp4$/i, '')}${preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''}.mp4`
   const youtube = preset !== 'source'
@@ -73,11 +83,50 @@ export function ExportScreen({ state }: { state: AppState }) {
           <video
             ref={videoRef}
             src={result.previewUrl}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
-            onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+            onPlay={() => {
+              setPlaying(true)
+              const video = videoRef.current
+              const mic = micAudioRef.current
+              if (mic && video) {
+                mic.currentTime = video.currentTime
+                void mic.play().catch(() => undefined)
+              }
+            }}
+            onPause={() => {
+              setPlaying(false)
+              micAudioRef.current?.pause()
+            }}
+            onEnded={() => micAudioRef.current?.pause()}
+            onWaiting={() => micAudioRef.current?.pause()}
+            onPlaying={() => {
+              const video = videoRef.current
+              const mic = micAudioRef.current
+              if (mic && video && !video.paused) {
+                if (Math.abs(mic.currentTime - video.currentTime) > 0.15) mic.currentTime = video.currentTime
+                if (mic.paused) void mic.play().catch(() => undefined)
+              }
+            }}
+            onSeeked={() => {
+              const video = videoRef.current
+              const mic = micAudioRef.current
+              if (mic && video) mic.currentTime = video.currentTime
+            }}
+            onTimeUpdate={(event) => {
+              const video = event.currentTarget
+              setTime(video.currentTime)
+              const mic = micAudioRef.current
+              if (mic && !video.paused) {
+                if (mic.paused) {
+                  mic.currentTime = video.currentTime
+                  void mic.play().catch(() => undefined)
+                } else if (Math.abs(mic.currentTime - video.currentTime) > 0.1) {
+                  mic.currentTime = video.currentTime
+                }
+              }
+            }}
             onError={() => setUnplayable(true)}
           />
+          {result.previewMicUrl && <audio ref={micAudioRef} src={result.previewMicUrl} preload="auto" hidden />}
           {!playing && (
             <button type="button" className="stage-play" aria-label="播放">
               <IconPlay />
@@ -106,6 +155,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             onChange={(event) => {
               const next = Number(event.target.value)
               if (videoRef.current) videoRef.current.currentTime = next
+              if (micAudioRef.current) micAudioRef.current.currentTime = next
               setTime(next)
             }}
           />
@@ -153,6 +203,26 @@ export function ExportScreen({ state }: { state: AppState }) {
         {preset === 'shorts' && (
           <ShortsPanel width={result.width} height={result.height} durationSec={result.durationSec} options={shorts} onChange={setShorts} hasCursorPath={Boolean(result.hasCursorPath && track?.length)} />
         )}
+        {bothTracks && (
+          <div className="denoise">
+            <div className="denoise-h">
+              <span className="row-label">
+                导出音轨
+                <small>{mixAudio ? '合并为 1 条音轨，播放器与平台可直接听见全部声音' : '保留 2 条独立音轨，方便剪辑软件分别调音'}</small>
+              </span>
+              <Segmented<'mix' | 'separate'>
+                size="sm"
+                label="导出音轨"
+                value={mixAudio ? 'mix' : 'separate'}
+                onChange={(next) => void window.lightrec.updateSettings({ mixAudio: next === 'mix' })}
+                options={[
+                  { id: 'mix', label: '合并单轨' },
+                  { id: 'separate', label: '独立双轨' },
+                ]}
+              />
+            </div>
+          </div>
+        )}
         {result.hasMicAudio && (
           <DenoiseControl
             level={state.settings.micDenoise ?? 'off'}
@@ -170,7 +240,7 @@ export function ExportScreen({ state }: { state: AppState }) {
           <div><dt>文件名</dt><dd title={outName}>{outName}</dd></div>
           <div><dt>视频</dt><dd>{preset === 'shorts' ? `${SHORTS_SIZE.width}×${SHORTS_SIZE.height} · ` : ''}H.264 · {youtube ? 'CRF 18' : 'CRF 6'} · {youtube ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
           <div><dt>色彩</dt><dd>BT.709 · {youtube ? '4:2:0 · 有限范围' : `${result.chroma444 ? '4:4:4' : '4:2:0'} · 全范围`}</dd></div>
-          <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${tracks.length} 条音轨${result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off' ? ` · 麦克风降噪（${DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name}）` : ''}` : '无音频'}</dd></div>
+          <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${bothTracks && mixAudio ? '合并 1 条音轨' : `${tracks.length} 条音轨`}${result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off' ? ` · 麦克风降噪（${DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name}）` : ''}` : '无音频'}</dd></div>
         </dl>
         </div>
         <Banner error={state.exportJob.error} warning={null} />

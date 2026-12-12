@@ -96,6 +96,13 @@ let elapsedBase = 0
 let sessionLocked = false
 let quitting = false
 let hotkeysOn = true
+/** Serializes recording lifecycle transitions so overlapping clicks never spawn competing ffmpeg processes. */
+let recQueue: Promise<void> = Promise.resolve()
+function serializeRec(task: () => Promise<void>): Promise<void> {
+  const run = recQueue.then(task, task)
+  recQueue = run.catch(() => undefined)
+  return run
+}
 let session: {
   dir: string
   id: string
@@ -534,7 +541,18 @@ async function startSegment(): Promise<void> {
   for (const attempt of attempts) {
     const live = new LiveEncode()
     try {
-      await live.start(ffmpegBin, attempt.request, pump, log)
+      await live.start(ffmpegBin, attempt.request, pump, log, {
+        onUnexpectedExit: (code, stderr) => {
+          if (encode !== live) return
+          const detail = compactError(stderr) || `ffmpeg 意外退出 (${code ?? 'null'})`
+          log(`recording interrupted: ${detail}`)
+          if (state.recording.status === 'recording') {
+            const summary = detail.split('\n').pop() ?? detail
+            addWarnings([`录制进程意外中断：${summary}`])
+            void stopRecording()
+          }
+        },
+      })
       encode = live
       session!.segments.push(output)
       session!.backend = attempt.backend
@@ -866,60 +884,62 @@ async function beginRecording(): Promise<void> {
   }
 }
 
-async function finishCountdown(): Promise<void> {
-  if (state.recording.status !== 'countdown') return
-  closeCountdown()
-  const named = stamp()
-  const requestedDir = state.settings.saveDir
-  let saveDir = requestedDir
-  try {
-    ensureDir(saveDir)
-  } catch {
-    saveDir = ensureDir(path.join(app.getPath('videos'), 'LightRec'))
-    state.settings.saveDir = saveDir
-    state.warning = `无法创建 ${requestedDir}，已改用 ${saveDir}`
-  }
-  session = {
-    dir: ensureDir(path.join(sessionsRoot(saveDir), named.id)),
-    id: named.id,
-    filename: named.filename,
-    segments: [],
-    hasSystem: state.draft.systemAudioEnabled,
-    hasMic: state.draft.micEnabled,
-    micVolume: state.draft.micVolume,
-    backend: null,
-    quality: null,
-    captureRect: null,
-    cursorSamples: [],
-    segmentStops: [],
-  }
-  sessionLocked = false
-  elapsedBase = 0
-  try {
-    state.recording.status = 'recording'
-    await startSegment()
-    showBar()
-    showCursor()
-    // Keep the floating bar and the prompter above the cursor overlay.
-    if (barWindow && !barWindow.isDestroyed()) barWindow.moveTop()
-    if (prompterWindow && !prompterWindow.isDestroyed() && prompterWindow.isVisible()) prompterWindow.moveTop()
-    startTicks()
-    broadcast()
-  } catch (error) {
-    log(error instanceof Error ? error.message : String(error))
-    stopPump()
-    closeBar()
-    closeCursor()
-    closePrompter()
-    if (session && !session.segments.length) removeDir(session.dir, log)
-    session = null
+function finishCountdown(): Promise<void> {
+  return serializeRec(async () => {
+    if (state.recording.status !== 'countdown') return
+    closeCountdown()
+    const named = stamp()
+    const requestedDir = state.settings.saveDir
+    let saveDir = requestedDir
+    try {
+      ensureDir(saveDir)
+    } catch {
+      saveDir = ensureDir(path.join(app.getPath('videos'), 'LightRec'))
+      state.settings.saveDir = saveDir
+      state.warning = `无法创建 ${requestedDir}，已改用 ${saveDir}`
+    }
+    session = {
+      dir: ensureDir(path.join(sessionsRoot(saveDir), named.id)),
+      id: named.id,
+      filename: named.filename,
+      segments: [],
+      hasSystem: state.draft.systemAudioEnabled,
+      hasMic: state.draft.micEnabled,
+      micVolume: state.draft.micVolume,
+      backend: null,
+      quality: null,
+      captureRect: null,
+      cursorSamples: [],
+      segmentStops: [],
+    }
     sessionLocked = false
-    state.recording.status = 'idle'
-    state.error = error instanceof Error ? compactError(error.message) : '录制失败'
-    mainWindow?.restore()
-    mainWindow?.show()
-    broadcast()
-  }
+    elapsedBase = 0
+    try {
+      state.recording.status = 'recording'
+      await startSegment()
+      showBar()
+      showCursor()
+      // Keep the floating bar and the prompter above the cursor overlay.
+      if (barWindow && !barWindow.isDestroyed()) barWindow.moveTop()
+      if (prompterWindow && !prompterWindow.isDestroyed() && prompterWindow.isVisible()) prompterWindow.moveTop()
+      startTicks()
+      broadcast()
+    } catch (error) {
+      log(error instanceof Error ? error.message : String(error))
+      stopPump()
+      closeBar()
+      closeCursor()
+      closePrompter()
+      if (session && !session.segments.length) removeDir(session.dir, log)
+      session = null
+      sessionLocked = false
+      state.recording.status = 'idle'
+      state.error = error instanceof Error ? compactError(error.message) : '录制失败'
+      mainWindow?.restore()
+      mainWindow?.show()
+      broadcast()
+    }
+  })
 }
 
 async function cancelCountdown(): Promise<void> {
@@ -940,43 +960,60 @@ async function stopEncode(): Promise<void> {
   encode = null
 }
 
-async function pauseRecording(): Promise<void> {
-  if (state.recording.status !== 'recording') return
-  elapsedBase = currentElapsed()
-  segmentStartedAt = 0
-  stopTicks()
-  await stopEncode()
-  stopPump()
-  state.recording.status = 'paused'
-  state.recording.paused = true
-  state.recording.elapsedMs = elapsedBase
-  broadcast()
-}
-
-async function resumeRecording(): Promise<void> {
-  if (state.recording.status !== 'paused' || !session) return
-  try {
-    state.recording.status = 'recording'
-    state.recording.paused = false
-    await startSegment()
-    startTicks()
-    broadcast()
-  } catch (error) {
+function pauseRecording(): Promise<void> {
+  return serializeRec(async () => {
+    if (state.recording.status !== 'recording') return
+    elapsedBase = currentElapsed()
+    segmentStartedAt = 0
+    stopTicks()
+    await stopEncode()
+    stopPump()
     state.recording.status = 'paused'
     state.recording.paused = true
-    state.error = error instanceof Error ? compactError(error.message) : '继续录制失败'
+    state.recording.elapsedMs = elapsedBase
     broadcast()
-  }
+  })
 }
 
-async function rotateSegment(): Promise<void> {
-  if (state.recording.status !== 'recording') return
-  const elapsed = currentElapsed()
-  elapsedBase = elapsed
-  segmentStartedAt = 0
-  await stopEncode()
-  stopPump()
-  await startSegment()
+function resumeRecording(): Promise<void> {
+  return serializeRec(async () => {
+    if (state.recording.status !== 'paused' || !session) return
+    try {
+      state.recording.status = 'recording'
+      state.recording.paused = false
+      await startSegment()
+      startTicks()
+      broadcast()
+    } catch (error) {
+      state.recording.status = 'paused'
+      state.recording.paused = true
+      state.error = error instanceof Error ? compactError(error.message) : '继续录制失败'
+      broadcast()
+    }
+  })
+}
+
+function rotateSegment(): Promise<void> {
+  return serializeRec(async () => {
+    if (state.recording.status !== 'recording') return
+    const elapsed = currentElapsed()
+    elapsedBase = elapsed
+    segmentStartedAt = 0
+    stopTicks()
+    await stopEncode()
+    stopPump()
+    try {
+      await startSegment()
+      startTicks()
+      broadcast()
+    } catch (error) {
+      state.recording.status = 'paused'
+      state.recording.paused = true
+      state.recording.elapsedMs = elapsedBase
+      broadcast()
+      throw error
+    }
+  })
 }
 
 /** Name of the follow-the-mouse crop commands, written next to the preview (ffmpeg runs there). */
@@ -1033,8 +1070,10 @@ async function saveCursorPath(
     }
     const timings: SegmentTiming[] = []
     for (const [index, segment] of current.segments.entries()) {
+      if (!fs.existsSync(segment) || fs.statSync(segment).size === 0) continue
       timings.push({ stopWallMs: current.segmentStops[index], durationSec: (await probeMedia(ffprobeBin, segment)).durationSec })
     }
+    if (!timings.length) return false
     const cursorPath = mapCursorSamples(current.cursorSamples, timings, current.captureRect, { width: info.width, height: info.height })
     if (!cursorPath.samples.length) return false
     fs.writeFileSync(cursorPathFile(previewPath), JSON.stringify(cursorPath))
@@ -1046,68 +1085,84 @@ async function saveCursorPath(
   }
 }
 
-async function stopRecording(): Promise<void> {
-  if (state.recording.status !== 'recording' && state.recording.status !== 'paused') return
-  if (state.recording.status === 'recording') elapsedBase = currentElapsed()
-  state.recording.status = 'finalizing'
-  state.recording.elapsedMs = elapsedBase
-  broadcast()
-  stopTicks()
-  await stopEncode()
-  stopPump()
-  closeCursor()
-  closeBar()
-  closePrompter()
-  const current = session
-  session = null
-  sessionLocked = false
-  segmentStartedAt = 0
-  elapsedBase = 0
-  try {
-    if (!current || !current.segments.length) {
-      if (current) removeDir(current.dir, log)
-      throw new Error('没有写到磁盘的片段')
+function stopRecording(): Promise<void> {
+  return serializeRec(async () => {
+    if (state.recording.status !== 'recording' && state.recording.status !== 'paused') return
+    if (state.recording.status === 'recording') elapsedBase = currentElapsed()
+    state.recording.status = 'finalizing'
+    state.recording.elapsedMs = elapsedBase
+    broadcast()
+    stopTicks()
+    await stopEncode()
+    stopPump()
+    closeCursor()
+    closeBar()
+    closePrompter()
+    const current = session
+    session = null
+    sessionLocked = false
+    segmentStartedAt = 0
+    elapsedBase = 0
+    try {
+      if (!current || !current.segments.length) {
+        if (current) removeDir(current.dir, log)
+        throw new Error('没有写到磁盘的片段')
+      }
+      const previewPath = path.join(current.dir, 'preview.mp4')
+      await remuxPreview(ffmpegBin, current.segments, previewPath)
+      const info = await probeMedia(ffprobeBin, previewPath)
+      const hasCursorPath = await saveCursorPath(current, info, previewPath)
+      // The preview now holds everything; the raw segments would only double the disk use.
+      dropSegments(current.segments, current.dir, log)
+      releaseResult()
+      const hasSystemAudio = current.hasSystem && info.audioStreams > 0
+      const hasMicAudio = current.hasMic && info.audioStreams > (current.hasSystem ? 1 : 0)
+      let previewMicPath: string | undefined
+      if (hasSystemAudio && hasMicAudio) {
+        const micOut = path.join(current.dir, 'preview-mic.m4a')
+        const extracted = await runCommand(
+          ffmpegBin,
+          ['-hide_banner', '-y', '-i', previewPath, '-map', '0:a:1', '-c', 'copy', '-movflags', '+faststart', micOut],
+          30000,
+        )
+        if (extracted.code === 0 && fs.existsSync(micOut) && fs.statSync(micOut).size > 0) previewMicPath = micOut
+      }
+      const result: RecordingResult = {
+        id: current.id,
+        filename: current.filename,
+        previewPath,
+        previewUrl: mediaUrl(previewPath),
+        previewMicPath,
+        previewMicUrl: previewMicPath ? mediaUrl(previewMicPath) : undefined,
+        directory: state.settings.saveDir,
+        width: info.width,
+        height: info.height,
+        fps: info.fps || resolveFps(state.draft.fps, activeDisplay()?.refreshRate),
+        videoCodec: info.videoCodec ?? 'h264',
+        chroma444: /444/.test(info.pixFmt ?? ''),
+        durationSec: info.durationSec,
+        sizeBytes: info.sizeBytes,
+        hasSystemAudio,
+        hasMicAudio,
+        createdAt: new Date().toISOString(),
+        hasCursorPath,
+      }
+      state.result = result
+      state.view = 'export'
+      state.exportJob = { status: 'idle', progress: 0, preset: null, outputPath: null, error: null }
+      state.error = null
+    } catch (error) {
+      state.error = error instanceof Error ? compactError(error.message) : '封装录像失败'
+      state.view = 'setup'
     }
-    const previewPath = path.join(current.dir, 'preview.mp4')
-    await remuxPreview(ffmpegBin, current.segments, previewPath)
-    const info = await probeMedia(ffprobeBin, previewPath)
-    const hasCursorPath = await saveCursorPath(current, info, previewPath)
-    // The preview now holds everything; the raw segments would only double the disk use.
-    dropSegments(current.segments, current.dir, log)
-    releaseResult()
-    const result: RecordingResult = {
-      id: current.id,
-      filename: current.filename,
-      previewPath,
-      previewUrl: mediaUrl(previewPath),
-      directory: state.settings.saveDir,
-      width: info.width,
-      height: info.height,
-      fps: info.fps || resolveFps(state.draft.fps, activeDisplay()?.refreshRate),
-      videoCodec: info.videoCodec ?? 'h264',
-      chroma444: /444/.test(info.pixFmt ?? ''),
-      durationSec: info.durationSec,
-      sizeBytes: info.sizeBytes,
-      hasSystemAudio: current.hasSystem && info.audioStreams > 0,
-      hasMicAudio: current.hasMic && info.audioStreams > (current.hasSystem ? 1 : 0),
-      createdAt: new Date().toISOString(),
-      hasCursorPath,
+    state.recording = {
+      status: 'idle', elapsedMs: 0, backend: state.recording.backend, micEnabled: state.draft.micEnabled, cameraEnabled: state.draft.cameraEnabled, paused: false,
     }
-    state.result = result
-    state.view = 'export'
-    state.exportJob = { status: 'idle', progress: 0, preset: null, outputPath: null, error: null }
-    state.error = null
-  } catch (error) {
-    state.error = error instanceof Error ? compactError(error.message) : '封装录像失败'
-    state.view = 'setup'
-  }
-  state.recording = {
-    status: 'idle', elapsedMs: 0, backend: state.recording.backend, micEnabled: state.draft.micEnabled, cameraEnabled: state.draft.cameraEnabled, paused: false,
-  }
-  mainWindow?.restore()
-  mainWindow?.show()
-  mainWindow?.focus()
-  broadcast()
+    mainWindow?.restore()
+    mainWindow?.show()
+    mainWindow?.focus()
+    broadcast()
+  })
 }
 
 function registerIpc(): void {
@@ -1284,6 +1339,7 @@ function registerIpc(): void {
       shorts: preset === 'shorts' ? shortsExportOptions(result, shorts) : undefined,
       cwd: path.dirname(result.previewPath),
       micDenoise: await exportMicDenoise(result),
+      mixAudio: Boolean(state.settings.mixAudio && result.hasSystemAudio && result.hasMicAudio),
       durationSec: result.durationSec,
       onProgress: (progress) => {
         state.exportJob.progress = progress
@@ -1474,7 +1530,17 @@ async function boot(): Promise<void> {
     callback(permission === 'media' || permission === 'display-capture')
   })
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'media' || permission === 'display-capture')
-  handleMediaProtocol(() => (state.result ? [state.result.previewPath, ...denoiseClipPaths(state.result.previewPath)] : []), log)
+  handleMediaProtocol(
+    () =>
+      state.result
+        ? [
+            state.result.previewPath,
+            ...(state.result.previewMicPath ? [state.result.previewMicPath] : []),
+            ...denoiseClipPaths(state.result.previewPath),
+          ]
+        : [],
+    log,
+  )
   registerIpc()
   // The window opens first; capability probing and device listing fill in behind it.
   createMainWindow()
@@ -1493,6 +1559,14 @@ async function boot(): Promise<void> {
   })
   app.on('before-quit', () => {
     quitting = true
+    if (encode?.proc && encode.proc.exitCode === null && !encode.proc.signalCode) {
+      try {
+        encode.proc.kill('SIGKILL')
+      } catch {
+        /* already gone */
+      }
+    }
+    encode = null
     stopPump()
     void exportJob?.cancel()
     releaseResult()
