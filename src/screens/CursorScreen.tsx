@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 interface Ripple {
   id: number
@@ -7,21 +7,28 @@ interface Ripple {
 }
 
 export function CursorScreen() {
-  const [pos, setPos] = useState({ x: -200, y: -200 })
+  const ringRef = useRef<HTMLDivElement>(null)
   const [ripples, setRipples] = useState<Ripple[]>([])
   useEffect(() => window.lightrec.onCursor((event) => {
     const x = event.x - window.screenX
     const y = event.y - window.screenY
-    setPos({ x, y })
+    if (ringRef.current) {
+      ringRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`
+    }
     if (event.type === 'down') {
       setRipples((current) => [...current.slice(-5), { id: Date.now() + Math.random(), x, y }])
     }
   }), [])
   return (
     <div className="cursor-root">
-      <div className="cursor-ring" style={{ left: pos.x, top: pos.y }} />
+      <div ref={ringRef} className="cursor-ring" style={{ transform: 'translate3d(-200px, -200px, 0)' }} />
       {ripples.map((ripple) => (
-        <i key={ripple.id} className="ripple" style={{ left: ripple.x, top: ripple.y }} />
+        <i
+          key={ripple.id}
+          className="ripple"
+          style={{ left: ripple.x, top: ripple.y }}
+          onAnimationEnd={() => setRipples((current) => current.filter((item) => item.id !== ripple.id))}
+        />
       ))}
     </div>
   )

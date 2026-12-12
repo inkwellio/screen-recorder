@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DENOISE_LEVELS, SHORTS_SIZE, shortsCrop, type AppState, type ExportPreset, type ShortsOptions } from '../../shared/types'
+import { H264_HW_MAX } from '../../electron/attempts'
 import { Banner, Segmented } from '../components/chrome'
 import { DenoiseControl } from '../components/DenoiseControl'
 import { ShortsCropOverlay, ShortsPanel } from '../components/ShortsFraming'
@@ -75,6 +76,9 @@ export function ExportScreen({ state }: { state: AppState }) {
   // Mirrors the naming in the main process (a -2, -3 … suffix is added if the file exists).
   const outName = `${result.filename.replace(/\.mp4$/i, '')}${preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''}.mp4`
   const youtube = preset !== 'source'
+  const hwCapable = Boolean(state.machine?.h264.length)
+    && (preset === 'shorts' || (result.width <= H264_HW_MAX && result.height <= H264_HW_MAX))
+    && (youtube || !result.chroma444 || Boolean(state.machine?.nvenc444 && state.machine.h264.includes('nvenc')))
 
   return (
     <main className="export">
@@ -238,7 +242,7 @@ export function ExportScreen({ state }: { state: AppState }) {
         </div>
         <dl className="out-spec">
           <div><dt>文件名</dt><dd title={outName}>{outName}</dd></div>
-          <div><dt>视频</dt><dd>{preset === 'shorts' ? `${SHORTS_SIZE.width}×${SHORTS_SIZE.height} · ` : ''}H.264 · {youtube ? 'CRF 18' : 'CRF 6'} · {youtube ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
+          <div><dt>视频</dt><dd>{preset === 'shorts' ? `${SHORTS_SIZE.width}×${SHORTS_SIZE.height} · ` : ''}H.264 · {hwCapable ? '硬件加速' : (youtube ? 'CRF 18' : 'CRF 6')} · {youtube ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
           <div><dt>色彩</dt><dd>BT.709 · {youtube ? '4:2:0 · 有限范围' : `${result.chroma444 ? '4:4:4' : '4:2:0'} · 全范围`}</dd></div>
           <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${bothTracks && mixAudio ? '合并 1 条音轨' : `${tracks.length} 条音轨`}${result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off' ? ` · 麦克风降噪（${DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name}）` : ''}` : '无音频'}</dd></div>
         </dl>

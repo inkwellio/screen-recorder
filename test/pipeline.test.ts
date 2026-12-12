@@ -428,4 +428,24 @@ describe('ffmpeg pipeline', () => {
     const rms = Number(/RMS level dB:\s*(-?[\d.]+)/.exec(levelOut)?.[1])
     assert.ok(Number.isFinite(rms) && rms > -30, `expected audible mixed track, got RMS ${rms}`)
   })
+
+  it('exports with h264_nvenc hardware acceleration when available (skipped without NVENC)', async (t) => {
+    const probe = path.join(outDir, 'probe-h264-nvenc.mp4')
+    const canNvenc = await run(withDuration(buildRecordArgs({ ...base(probe, false), pip: null, audio: { type: 'none' }, encoder: 'nvenc' }), 0.3))
+    if (canNvenc.code !== 0) {
+      t.skip('h264_nvenc unavailable on this machine')
+      return
+    }
+    const master = path.join(outDir, 'hw-master.mp4')
+    const rec = await run(withDuration(buildRecordArgs({ ...base(master, false), pip: null }), 0.6))
+    assert.equal(rec.code, 0, rec.stderr.slice(-1500))
+
+    const out = path.join(outDir, 'hw-export.mp4')
+    const exp = await run(buildExportArgs({ input: master, output: out, preset: 'high', hasAudio: true, mixAudio: true, encoder: 'nvenc' }))
+    assert.equal(exp.code, 0, exp.stderr.slice(-1500))
+    const info = await probeMedia(ffprobe, out)
+    assert.equal(info.videoCodec, 'h264')
+    assert.equal(info.colorRange, 'tv')
+    assert.equal(info.audioStreams, 1)
+  })
 })

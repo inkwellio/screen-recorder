@@ -86,6 +86,13 @@ describe('record plan', () => {
 
     assert.ok(buildConcatArgs('list.txt', 'out.mp4').includes('-map'))
     assert.equal(buildConcatArgs('list.txt', 'out.mp4')[buildConcatArgs('list.txt', 'out.mp4').indexOf('-map') + 1], '0')
+
+    const nvencHigh = buildExportArgs({ input: 'in.mp4', output: 'nv.mp4', preset: 'high', hasAudio: true, encoder: 'nvenc' }).join(' ')
+    assert.match(nvencHigh, /-c:v h264_nvenc .*-cq 19/)
+    const nvenc444 = buildExportArgs({ input: 'in.mp4', output: 'nv444.mp4', preset: 'source', hasAudio: false, chroma444: true, encoder: 'nvenc' }).join(' ')
+    assert.match(nvenc444, /-c:v h264_nvenc .*-cq 12 .*-profile:v high444p -pix_fmt yuv444p/)
+    const qsv444Fallback = buildExportArgs({ input: 'in.mp4', output: 'qsv444.mp4', preset: 'source', hasAudio: false, chroma444: true, encoder: 'qsv' }).join(' ')
+    assert.match(qsv444Fallback, /-c:v libx264 .*-profile:v high444/)
   })
 
   it('orders Windows capture attempts with ddagrab before gdigrab', () => {

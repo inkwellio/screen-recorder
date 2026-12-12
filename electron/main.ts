@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { AttemptInput } from './attempts'
-import { backendLabel, buildAttempts, preferBackend } from './attempts'
+import { backendLabel, buildAttempts, H264_HW_MAX, preferBackend } from './attempts'
 import { startAudioPump, type PumpHandle } from './audio-feed'
 import { resolveAudioHelper, resolveFfmpeg, resolveFfprobe } from './binaries'
 import { startCursorTracker } from './cursor-track'
@@ -12,7 +12,7 @@ import { compactError, LiveEncode, remuxPreview } from './engine'
 import { startExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { buildDenoisePreviewArgs, buildNoiseFloorArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, even, micStreamIndex, parseNoiseFloor, type CameraMode } from './plan'
+import { buildDenoisePreviewArgs, buildNoiseFloorArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, even, micStreamIndex, parseNoiseFloor, type CameraMode, type EncoderKind } from './plan'
 import { runCommand } from './proc'
 import { dropSegments, purgeStaleSessions, removeDir, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
@@ -546,7 +546,11 @@ async function startSegment(): Promise<void> {
   const attempts = locked ? all.filter((attempt) => attempt.backend === locked) : preferBackend(all, lastBackend)
   if (!attempts.length) throw new Error(`本次录制使用的 ${locked} 已不可用，无法继续录制`)
   let lastError: Error | null = null
+  const deadSources = new Set<string>()
   for (const attempt of attempts) {
+    const video = attempt.request.video
+    const sourceKey = video.type === 'ddagrab' ? `ddagrab:${video.adapterIndex ?? 0}` : video.type
+    if (deadSources.has(sourceKey)) continue
     const live = new LiveEncode()
     try {
       await live.start(ffmpegBin, attempt.request, pump, log, {
@@ -587,6 +591,9 @@ async function startSegment(): Promise<void> {
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
       log(lastError.message)
+      if (video.type === 'ddagrab' && /Parsed_ddagrab|Failed to create D3D11VA|Failed to enumerate DXGI|init_hw_device/i.test(lastError.message)) {
+        deadSources.add(sourceKey)
+      }
       await live.stop()
     }
   }
@@ -606,10 +613,12 @@ function startTicks(): void {
     state.recording.elapsedMs = elapsed
     if (barWindow && !barWindow.isDestroyed()) {
       barWindow.webContents.send('rec:tick', elapsed)
-      try {
-        barWindow.webContents.invalidate()
-      } catch {
-        /* transparent windows on some Linux setups ignore this */
+      if (process.platform === 'linux') {
+        try {
+          barWindow.webContents.invalidate()
+        } catch {
+          /* transparent windows on some Linux setups ignore this */
+        }
       }
     }
   }, 200)
@@ -1173,6 +1182,15 @@ function stopRecording(): Promise<void> {
   })
 }
 
+function pickExportEncoder(result: RecordingResult, preset: ExportPreset): EncoderKind {
+  const high = preset === 'high' || preset === 'shorts'
+  const keep444 = !high && Boolean(result.chroma444)
+  const wide = preset !== 'shorts' && (result.width > H264_HW_MAX || result.height > H264_HW_MAX)
+  if (wide) return 'libx264'
+  if (keep444) return caps.nvenc && state.machine?.nvenc444 ? 'nvenc' : 'libx264'
+  return caps.nvenc ? 'nvenc' : caps.qsv ? 'qsv' : caps.amf ? 'amf' : 'libx264'
+}
+
 function registerIpc(): void {
   ipcMain.handle('state:get', () => state)
   ipcMain.handle('state:update-draft', (_event, patch: Partial<DraftConfig>) => {
@@ -1336,7 +1354,7 @@ function registerIpc(): void {
     }
     state.exportJob = { status: 'running', progress: 0, preset, outputPath: output, error: null }
     broadcast()
-    const job = startExport({
+    const exportOptions = {
       ffmpeg: ffmpegBin,
       input: result.previewPath,
       output,
@@ -1349,14 +1367,24 @@ function registerIpc(): void {
       micDenoise: await exportMicDenoise(result),
       mixAudio: Boolean(state.settings.mixAudio && result.hasSystemAudio && result.hasMicAudio),
       durationSec: result.durationSec,
-      onProgress: (progress) => {
+      onProgress: (progress: number) => {
         state.exportJob.progress = progress
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('export:progress', progress)
       },
       log,
-    })
+    }
+    const preferred = pickExportEncoder(result, preset)
+    let job = startExport({ ...exportOptions, encoder: preferred })
     exportJob = job
-    const outcome = await job.done
+    let outcome = await job.done
+    if (outcome.status === 'error' && preferred !== 'libx264') {
+      log(`硬件加速导出失败，改用软件编码重试 (${outcome.error})`)
+      state.exportJob.progress = 0
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('export:progress', 0)
+      job = startExport({ ...exportOptions, encoder: 'libx264' })
+      exportJob = job
+      outcome = await job.done
+    }
     exportJob = null
     if (outcome.status === 'done') {
       resultExported = true

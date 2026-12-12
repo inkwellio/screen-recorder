@@ -121,6 +121,8 @@ export async function startAudioPump(options: {
   let stopped = false
   const pending: Buffer[] = []
   let corked = false
+  const sysScratch = wantSystem ? Buffer.alloc(4800 * 4) : null
+  const micScratch = wantMic ? Buffer.alloc(4800 * 4) : null
 
   const flush = () => {
     if (!socket || corked) return
@@ -151,13 +153,20 @@ export async function startAudioPump(options: {
     let need = should - writtenFrames
     if (need <= 0) return
     if (need > 4800) need = 4800
+    const bytes = need * 4
     // Missing samples stay zero (silence) when a source falls behind.
-    const sys = wantSystem ? Buffer.alloc(need * 4) : null
-    const mic = wantMic ? Buffer.alloc(need * 4) : null
-    if (sys) readSmooth(sysQ, sys)
-    if (mic) readSmooth(micQ, mic)
+    const sys = sysScratch ? sysScratch.subarray(0, bytes) : null
+    const mic = micScratch ? micScratch.subarray(0, bytes) : null
+    if (sys) {
+      sys.fill(0)
+      readSmooth(sysQ, sys)
+    }
+    if (mic) {
+      mic.fill(0)
+      readSmooth(micQ, mic)
+    }
     writtenFrames += need
-    enqueue(interleave(sys, mic, need))
+    enqueue(sys && mic ? interleave(sys, mic, need) : Buffer.from((sys ?? mic)!))
   }
 
   const begin = () => {
@@ -290,13 +299,13 @@ export function readSmooth(queue: ByteQueue, target: Buffer, highWaterBytes = 28
  */
 export function interleave(sys: Buffer | null, mic: Buffer | null, frames: number): Buffer {
   if (!sys || !mic) return sys ?? mic ?? Buffer.alloc(frames * 4)
-  // One s16 stereo frame is exactly 32 bits, so whole frames move as int32 words.
-  const left = new Int32Array(new Uint8Array(sys.subarray(0, frames * 4)).buffer)
-  const right = new Int32Array(new Uint8Array(mic.subarray(0, frames * 4)).buffer)
-  const out = new Int32Array(frames * 2)
+  // One s16 stereo frame is 32 bits; copy directly without intermediate TypedArray allocations.
+  const out = Buffer.allocUnsafe(frames * 8)
   for (let i = 0; i < frames; i += 1) {
-    out[i * 2] = left[i]
-    out[i * 2 + 1] = right[i]
+    const srcOff = i * 4
+    const dstOff = i * 8
+    out.writeInt32LE(sys.readInt32LE(srcOff), dstOff)
+    out.writeInt32LE(mic.readInt32LE(srcOff), dstOff + 4)
   }
-  return Buffer.from(out.buffer)
+  return out
 }

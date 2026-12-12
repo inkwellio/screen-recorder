@@ -39,12 +39,40 @@ export function ShortsCropOverlay({
   useEffect(() => {
     if (!following || !track) return undefined
     let frame = 0
-    const step = () => {
+    const sync = () => {
       setFollowX(followXAt(track, video?.()?.currentTime ?? 0))
-      frame = requestAnimationFrame(step)
     }
-    frame = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(frame)
+    const step = () => {
+      const el = video?.()
+      sync()
+      if (el && !el.paused && !el.ended) frame = requestAnimationFrame(step)
+      else frame = 0
+    }
+    const start = () => {
+      if (!frame) frame = requestAnimationFrame(step)
+    }
+    const stop = () => {
+      cancelAnimationFrame(frame)
+      frame = 0
+    }
+    sync()
+    const el = video?.()
+    if (el) {
+      if (!el.paused && !el.ended) start()
+      el.addEventListener('play', start)
+      el.addEventListener('pause', stop)
+      el.addEventListener('ended', stop)
+      el.addEventListener('seeked', sync)
+    }
+    return () => {
+      stop()
+      if (el) {
+        el.removeEventListener('play', start)
+        el.removeEventListener('pause', stop)
+        el.removeEventListener('ended', stop)
+        el.removeEventListener('seeked', sync)
+      }
+    }
   }, [following, track, video])
   const drag = useRef<{ startX: number; startPosition: number } | null>(null)
   const [box, setBox] = useState({ width: 0, height: 0 })
