@@ -1,15 +1,16 @@
 import fs from 'fs'
 import path from 'path'
 import type { MachineProfile } from '../shared/quality'
-import { DEFAULT_HOTKEYS, defaultDraft, defaultPrompter, LEGACY_PROMPTER_FONT, PROMPTER_FONT, type DraftConfig, type Settings } from '../shared/types'
+import { DEFAULT_DEVICE_ID, DEFAULT_HOTKEYS, defaultDraft, defaultPrompter, LEGACY_PROMPTER_FONT, PROMPTER_FONT, type DraftConfig, type Settings } from '../shared/types'
 
 /**
  * Bumped when stored values need a one-time migration.
  * 2: prompter default font went from 34px to 26px.
  * 3: reset auto-picked audio device IDs saved before default-endpoint sorting; add mixAudio.
  * 4: clear cached gdigrab lastBackend saved when ddagrab filter syntax was broken.
+ * 5: default Windows audio devices to 'default' (follow OS default endpoint).
  */
-export const SETTINGS_VERSION = 4
+export const SETTINGS_VERSION = 5
 
 export interface Persisted {
   version?: number
@@ -36,13 +37,14 @@ export function repairSaveDir(saveDir: string, platform: string, videosDir: stri
 }
 
 export function loadPersisted(file: string, platform: string, videosDir: string): Persisted {
+  const defaultAudioId = platform === 'win32' ? DEFAULT_DEVICE_ID : ''
   const base: Persisted = {
     version: SETTINGS_VERSION,
     settings: {
       hotkeys: { ...DEFAULT_HOTKEYS },
       saveDir: defaultSaveDir(platform, videosDir),
-      systemDeviceId: '',
-      micDeviceId: '',
+      systemDeviceId: defaultAudioId,
+      micDeviceId: defaultAudioId,
       cameraDeviceId: '',
       prompter: defaultPrompter(),
       micDenoise: 'off',
@@ -66,9 +68,10 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
     if ((raw.version ?? 1) < 2 && settings.prompter.fontSize === LEGACY_PROMPTER_FONT) {
       settings.prompter = { ...settings.prompter, fontSize: PROMPTER_FONT.default }
     }
-    // Earlier versions did not sort the Windows default audio endpoint first, so stale auto-picked
-    // devices reset once to re-pick the real default; v3+ preserves user choices.
-    if ((raw.version ?? 1) < 3) {
+    if (platform === 'win32' && (raw.version ?? 1) < 5) {
+      settings.systemDeviceId = DEFAULT_DEVICE_ID
+      settings.micDeviceId = DEFAULT_DEVICE_ID
+    } else if ((raw.version ?? 1) < 3) {
       settings.systemDeviceId = ''
       settings.micDeviceId = ''
     }

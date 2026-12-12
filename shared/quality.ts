@@ -92,12 +92,14 @@ export function autoQuality(
 
   if (hardware.length) {
     reasons.push(`${ENCODER_NAMES[hardware[0]]} 硬件编码${wide ? '（HEVC）' : ''}`)
-    if (profile.tier === 'high' && hz > 60) {
-      fps = Math.min(hz, AUTO_MAX_FPS)
-      reasons.push(`屏幕 ${hz}Hz，跟随刷新率`)
+    if (profile.tier === 'high' && hz >= 120) {
+      fps = AUTO_MAX_FPS
+      reasons.push(`屏幕 ${hz}Hz，以 ${AUTO_MAX_FPS} fps 录制`)
     } else {
       fps = Math.min(60, Math.max(30, hz))
-      if (hz > 60) reasons.push(`屏幕 ${hz}Hz，按本机性能限制在 60 fps`)
+      if (hz > 60) {
+        reasons.push(profile.tier === 'high' ? `屏幕 ${hz}Hz，按 60 fps 录制以匹配导出帧率` : `屏幕 ${hz}Hz，按本机性能限制在 60 fps`)
+      }
     }
   } else {
     const sustainable = softwareFps(profile, pixels)
@@ -106,9 +108,8 @@ export function autoQuality(
     fps = Math.min(fps, Math.max(30, hz))
   }
 
-  // Full chroma costs most; only the strongest setups get it automatically.
-  const chroma444 = profile.tier === 'high' && profile.nvenc444 && hardware[0] === 'nvenc' && pixels * fps <= 2560 * 1440 * 120
-  if (chroma444) reasons.push('NVENC 支持 4:4:4，文字更锐利')
+  // Keep automatic recordings on 4:2:0 so in-app preview plays natively; 4:4:4 stays opt-in in Custom mode.
+  const chroma444 = false
 
   const cameraMaxPixels = profile.tier === 'low' ? 1280 * 720 : PIXELS_1080P
   if (profile.tier === 'low') reasons.push('摄像头画中画限制在 720p')

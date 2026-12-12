@@ -154,8 +154,8 @@ export async function startAudioPump(options: {
     // Missing samples stay zero (silence) when a source falls behind.
     const sys = wantSystem ? Buffer.alloc(need * 4) : null
     const mic = wantMic ? Buffer.alloc(need * 4) : null
-    if (sys) sysQ.readInto(sys, sys.length)
-    if (mic) micQ.readInto(mic, mic.length)
+    if (sys) readSmooth(sysQ, sys)
+    if (mic) readSmooth(micQ, mic)
     writtenFrames += need
     enqueue(interleave(sys, mic, need))
   }
@@ -259,6 +259,29 @@ export async function startAudioPump(options: {
 
 function stripPrefix(id: string): string {
   return id.startsWith('dshow:') ? 'default' : id
+}
+
+/**
+ * Reads a PCM block while gently absorbing clock drift between hardware audio clocks and `Date.now()`:
+ * drops 1 stereo frame when buffered audio exceeds `highWaterBytes` (60 ms), and smoothly ramps any brief
+ * underflow tail to zero instead of leaving a hard sample step that clicks.
+ */
+export function readSmooth(queue: ByteQueue, target: Buffer, highWaterBytes = 2880 * 4): number {
+  if (queue.size > highWaterBytes) queue.read(4)
+  const copied = queue.readInto(target, target.length)
+  if (copied >= 4 && copied < target.length) {
+    const lastL = target.readInt16LE(copied - 4)
+    const lastR = target.readInt16LE(copied - 2)
+    const missingFrames = (target.length - copied) / 4
+    const fadeFrames = Math.min(missingFrames, 32)
+    for (let i = 0; i < fadeFrames; i += 1) {
+      const gain = (fadeFrames - i) / (fadeFrames + 1)
+      const off = copied + i * 4
+      target.writeInt16LE(Math.round(lastL * gain), off)
+      target.writeInt16LE(Math.round(lastR * gain), off + 2)
+    }
+  }
+  return copied
 }
 
 /**

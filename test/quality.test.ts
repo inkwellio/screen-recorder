@@ -126,6 +126,7 @@ describe('encoder choice', () => {
 
   it('labels backends for the recording bar', () => {
     assert.equal(backendLabel('ddagrab+hevc_nvenc+444+120fps'), 'ddagrab · HEVC NVENC · 4:4:4')
+    assert.equal(backendLabel('ddagrab:1+nvenc+60fps'), 'ddagrab · NVENC')
     assert.equal(backendLabel('gdigrab+60fps'), 'gdigrab')
   })
 
