@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { DEFAULT_DEVICE_ID, type AppState, type DeviceInfo, type Hotkeys } from '../../shared/types'
 import { Keys } from '../components/chrome'
-import { IconAudio, IconCamera, IconChip, IconFolder, IconHotkey, IconMic, IconSave, IconScript, IconSpeaker } from '../components/icons'
+import { IconAudio, IconCamera, IconChip, IconFolder, IconHotkey, IconLog, IconMic, IconSave, IconSpeaker } from '../components/icons'
 import { Select } from '../components/Select'
 import { ENCODER_NAMES, TIER_NAMES } from '../../shared/quality'
 import { acceleratorFromEvent } from '../lib/format'
@@ -113,7 +113,7 @@ export function SettingsScreen({ state }: { state: AppState }) {
           <section className="card">
             <div className="card-h">
               <div className="card-title">
-                <span className="icon-blob"><IconScript /></span>
+                <span className="icon-blob"><IconLog /></span>
                 <span>
                   诊断日志
                   <small>记录录制性能、音画同步与导出耗时，便于排查与优化</small>

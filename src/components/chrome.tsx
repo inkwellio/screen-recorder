@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { IconBack, IconGear } from './icons'
 
 /**
  * Windows caption glyphs (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10 share
@@ -59,8 +58,8 @@ export function TitleBar({
     <header className="titlebar">
       <div className="titlebar-side">
         {back ? (
-          <button className="icon-btn" aria-label="返回" onClick={() => void window.lightrec.backToSetup()}>
-            <IconBack />
+          <button type="button" className="icon-btn back-btn" aria-label="返回" title="返回" onClick={() => void window.lightrec.backToSetup()}>
+            <img className="back-icon" src="./back-icon.png" alt="" aria-hidden="true" draggable={false} />
           </button>
         ) : (
           <img className="logo-mark" src="./icon.png" alt="" aria-hidden="true" draggable={false} />
@@ -75,8 +74,8 @@ export function TitleBar({
       </div>
       <div className="titlebar-side">
         {gear && (
-          <button className="icon-btn" aria-label="设置" title="设置" onClick={() => void window.lightrec.openSettings()}>
-            <IconGear />
+          <button type="button" className="icon-btn settings-btn" aria-label="设置" title="设置" onClick={() => void window.lightrec.openSettings()}>
+            <img className="settings-icon" src="./settings-icon.png" alt="" aria-hidden="true" draggable={false} />
           </button>
         )}
         {gear && <span className="titlebar-divider" aria-hidden />}

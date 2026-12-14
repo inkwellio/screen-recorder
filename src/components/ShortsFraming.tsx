@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { SHORTS_MAX_SECONDS, shortsCrop, type ShortsOptions } from '../../shared/types'
 import { Segmented } from './chrome'
+import { IconMoveHorizontal } from './icons'
 import { formatPlayer } from '../lib/format'
 import { followXAt } from '../../shared/cursorPath'
 
@@ -138,7 +139,7 @@ export function ShortsCropOverlay({
             onPointerDown={onDown}
             onClick={(event) => event.stopPropagation()}
           >
-            ⇆
+            <IconMoveHorizontal />
           </span>}
         </div>
       )}

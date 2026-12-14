@@ -3,7 +3,7 @@ import { PROMPTER_FONT, prompterPxPerSecond, prompterTheme, type PrompterSetting
 import { Slider } from '../components/chrome'
 import { ThemeSwatches } from '../components/ThemeSwatches'
 import { MarkdownView } from '../lib/markdown'
-import { IconClose, IconPause, IconPlay } from '../components/icons'
+import { IconClose, IconContrast, IconGrip, IconPause, IconPlay, IconResizeCorner } from '../components/icons'
 import { useAppState } from '../hooks'
 
 /** Where the reading line sits, as a share of the text area height. */
@@ -126,9 +126,7 @@ export function PrompterScreen() {
     >
       <header className="prompter-bar" title="拖动这里移动提词器">
         <span className="prompter-title">
-          <svg className="prompter-grip" viewBox="0 0 10 16" aria-hidden>
-            {[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.3" />))}
-          </svg>
+          <IconGrip className="prompter-grip" aria-hidden />
           提词器 · 只有你看得到
         </span>
         <div className="prompter-tools">
@@ -146,10 +144,7 @@ export function PrompterScreen() {
             aria-expanded={menu}
             onClick={() => setMenu((open) => !open)}
           >
-            <svg viewBox="0 0 16 16" aria-hidden>
-              <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" />
-            </svg>
+            <IconContrast aria-hidden />
             外观
           </button>
           <button
@@ -204,7 +199,7 @@ export function PrompterScreen() {
         onPointerUp={endResize}
         onPointerCancel={endResize}
       >
-        <svg viewBox="0 0 12 12" aria-hidden><path d="M11 3 3 11M11 7 7 11" /></svg>
+        <IconResizeCorner aria-hidden />
       </div>
     </div>
   )

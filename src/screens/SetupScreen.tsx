@@ -466,7 +466,7 @@ function CameraPreview({ deviceName, enabled, className }: { deviceName: string;
 
   return (
     <div className={className}>
-      <div className="cam-fallback" />
+      <img className="cam-fallback" src="./cam-fallback.png" alt="" aria-hidden="true" draggable={false} />
       <video ref={videoRef} muted autoPlay playsInline style={{ opacity: hasVideo ? 1 : 0 }} />
     </div>
   )

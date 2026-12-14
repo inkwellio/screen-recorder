@@ -40,17 +40,6 @@ export const IconCamera = (props: IconProps) => (
 export const IconMouse = (props: IconProps) => (
   <svg {...base(props)}><rect x="7" y="3" width="10" height="18" rx="5" /><path d="M12 7v3" /></svg>
 )
-export const IconGear = (props: IconProps) => (
-  <svg {...base(props)}>
-    <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-  </svg>
-)
-export const IconBack = (props: IconProps) => (
-  <svg {...base(props)}><path d="M15 5 8 12l7 7" /></svg>
-)
-export const IconMinus = (props: IconProps) => <svg {...base(props)}><path d="M5 12h14" /></svg>
-export const IconSquare = (props: IconProps) => <svg {...base(props)}><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
 export const IconClose = (props: IconProps) => <svg {...base(props)}><path d="M6 6l12 12M18 6 6 18" /></svg>
 export const IconFolder = (props: IconProps) => (
   <svg {...base(props)}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" /></svg>
@@ -79,4 +68,29 @@ export const IconChip = (props: IconProps) => (
 )
 export const IconScript = (props: IconProps) => (
   <svg {...base(props)}><path d="M7 4h10a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" /><path d="M9 8h6M9 12h6M9 16h3" /></svg>
+)
+export const IconLog = (props: IconProps) => (
+  <svg {...base(props)}><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M7.5 9.5 10 12l-2.5 2.5M12.5 14.5h4" /></svg>
+)
+export const IconMoveHorizontal = (props: IconProps) => (
+  <svg {...base(props)}><path d="M5 12h14M9 8l-4 4 4 4M15 8l4 4-4 4" /></svg>
+)
+export const IconChevronDown = (props: IconProps) => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <path d="M4 6l4 4 4-4" />
+  </svg>
+)
+export const IconGrip = (props: IconProps) => (
+  <svg viewBox="0 0 10 16" {...props}>
+    {[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.3" />))}
+  </svg>
+)
+export const IconContrast = (props: IconProps) => (
+  <svg viewBox="0 0 16 16" {...props}>
+    <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth={1.5} />
+    <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" />
+  </svg>
+)
+export const IconResizeCorner = (props: IconProps) => (
+  <svg viewBox="0 0 12 12" {...props}><path d="M11 3 3 11M11 7 7 11" /></svg>
 )

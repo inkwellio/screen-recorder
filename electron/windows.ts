@@ -1,4 +1,5 @@
 import { app, BrowserWindow, type BrowserWindowConstructorOptions } from 'electron'
+import fs from 'fs'
 import path from 'path'
 
 export type Bounds = { x: number; y: number; width: number; height: number }
@@ -49,6 +50,12 @@ function overlay(view: string, title: string, options: BrowserWindowConstructorO
   return win
 }
 
+function appIconPath(): string {
+  const dev = path.join(app.getAppPath(), 'build', 'icon.png')
+  if (fs.existsSync(dev)) return dev
+  return path.join(__dirname, '../../dist/icon.png')
+}
+
 export function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1120,
@@ -61,7 +68,7 @@ export function createMainWindow(): BrowserWindow {
     backgroundColor: '#00000000',
     autoHideMenuBar: true,
     title: 'LightRec',
-    icon: path.join(app.getAppPath(), 'build', 'icon.png'),
+    icon: appIconPath(),
     webPreferences: prefs(),
   })
   protect(win)
