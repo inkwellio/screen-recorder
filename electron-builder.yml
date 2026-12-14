@@ -5,10 +5,6 @@ copyright: Copyright © 2026 inkwellio
 directories:
   output: release
   buildResources: build
-files:
-  - dist/**/*
-  - dist-electron/**/*
-  - package.json
 asarUnpack:
   - "**/node_modules/ffmpeg-static/**"
   - "**/node_modules/ffprobe-static/**"
@@ -18,9 +14,14 @@ extraResources:
   - from: vendor/win/ffmpeg.exe
     to: ffmpeg/ffmpeg.exe
 win:
+  # Include positive patterns here rather than top-level `files:` — platform `files:` with
+  # only negations makes electron-builder prepend `**/*` and pack vendor/ into app.asar.
   # ffprobe-static ships every platform binary (~330 MB); keep only win32/x64.
   # Windows ffmpeg comes from vendor/win via extraResources, so ffmpeg-static is unused.
   files:
+    - dist/**/*
+    - dist-electron/**/*
+    - package.json
     - "!**/node_modules/ffprobe-static/bin/darwin/**"
     - "!**/node_modules/ffprobe-static/bin/linux/**"
     - "!**/node_modules/ffprobe-static/bin/win32/ia32/**"
@@ -42,6 +43,9 @@ nsis:
   language: 2052
 linux:
   files:
+    - dist/**/*
+    - dist-electron/**/*
+    - package.json
     - "!**/node_modules/ffprobe-static/bin/darwin/**"
     - "!**/node_modules/ffprobe-static/bin/win32/**"
     - "!**/node_modules/ffprobe-static/bin/linux/ia32/**"
