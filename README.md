@@ -96,3 +96,7 @@ npm run dist
 - NSIS 安装包请在 Windows 上执行 `npm run dist`。在这台 Linux 上，`electron-builder --win --x64 --dir` 已打出 `release/win-unpacked/LightRec.exe`（含 `lightrec-audio.exe` 和 Windows 版 FFmpeg）；完整安装包在最后一步需要 Wine（`spawn wine ENOENT`），装好 Wine 后同一条命令可以继续
 
 Linux 开发环境没有 PulseAudio 设备时，只会录画面，并提示没有音频设备。这不影响 Windows 上的 WASAPI 路径。
+
+## 许可证
+
+[MIT](LICENSE)

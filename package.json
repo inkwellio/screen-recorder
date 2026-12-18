@@ -4,6 +4,7 @@
   "private": true,
   "description": "LightRec — Windows 桌面录屏",
   "author": "inkwellio",
+  "license": "MIT",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev": "node scripts/dev.mjs",
