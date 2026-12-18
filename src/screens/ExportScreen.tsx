@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DENOISE_LEVELS, SHORTS_SIZE, shortsCrop, type AppState, type ExportPreset, type ShortsOptions } from '../../shared/types'
+import { DENOISE_LEVELS, SHORTS_SIZE, shortsCrop, type AppState, type ExportPreset, type ShortsOptions, type ThumbnailResult } from '../../shared/types'
 import { H264_HW_MAX } from '../../electron/attempts'
 import { Banner, Segmented } from '../components/chrome'
 import { DenoiseControl } from '../components/DenoiseControl'
 import { ShortsCropOverlay, ShortsPanel } from '../components/ShortsFraming'
 import { followTrack, type CursorPath } from '../../shared/cursorPath'
-import { IconCheck, IconExport, IconFolder, IconPause, IconPlay } from '../components/icons'
+import { IconCheck, IconExport, IconFolder, IconImage, IconPause, IconPlay } from '../components/icons'
 import { formatBytes, formatPlayer, resolutionDetail } from '../lib/format'
 import { computeMicSync } from '../lib/audioSync'
 
@@ -33,6 +33,8 @@ export function ExportScreen({ state }: { state: AppState }) {
   const [unplayable, setUnplayable] = useState(false)
   const [shorts, setShorts] = useState<ShortsOptions>({ mode: 'crop', position: 0.5 })
   const [cursorPath, setCursorPath] = useState<CursorPath | null>(null)
+  const [thumbnail, setThumbnail] = useState<ThumbnailResult | null>(null)
+  const [capturing, setCapturing] = useState(false)
   // Stable, so the follow preview loop is not restarted on every render.
   const getVideo = useCallback(() => videoRef.current, [])
   const syncStatsRef = useRef({ samples: 0, sumAbsMs: 0, maxAbsMs: 0, nudgeCount: 0, seekCount: 0 })
@@ -130,6 +132,9 @@ export function ExportScreen({ state }: { state: AppState }) {
     }
   }, [playing, result0?.previewMicUrl])
 
+  // A new recording starts without a cover image.
+  useEffect(() => setThumbnail(null), [result0?.previewPath])
+
   useEffect(() => {
     setCursorPath(null)
     if (!result0?.hasCursorPath) return
@@ -163,6 +168,20 @@ export function ExportScreen({ state }: { state: AppState }) {
     if (!node) return
     if (node.paused) void node.play()
     else node.pause()
+  }
+  // Pauses on the frame being captured; an unplayable preview still follows the slider's time.
+  const captureThumbnail = async () => {
+    const node = videoRef.current
+    node?.pause()
+    const at = !unplayable && node ? node.currentTime : time
+    setCapturing(true)
+    try {
+      setThumbnail(await window.lightrec.captureThumbnail(at))
+    } catch (error) {
+      setThumbnail({ error: error instanceof Error ? error.message : '截取封面失败' })
+    } finally {
+      setCapturing(false)
+    }
   }
   const tracks = [result.hasSystemAudio && '系统声音', result.hasMicAudio && '麦克风'].filter(Boolean) as string[]
   const bothTracks = result.hasSystemAudio && result.hasMicAudio
@@ -274,7 +293,27 @@ export function ExportScreen({ state }: { state: AppState }) {
             }}
           />
           <span className="time">{formatPlayer(time)} / {formatPlayer(duration)}</span>
+          <button
+            type="button"
+            className="btn-ghost snap-btn"
+            disabled={capturing}
+            title="把当前画面存成 1280×720 的 PNG，作为 YouTube 缩略图素材"
+            onClick={() => void captureThumbnail()}
+          >
+            <IconImage /> {capturing ? '正在截取…' : '截取封面'}
+          </button>
         </div>
+        {thumbnail && 'error' in thumbnail && <Banner error={`截取封面失败：${thumbnail.error}`} />}
+        {thumbnail && 'path' in thumbnail && (
+          <div className="thumb-card">
+            <img src={thumbnail.url} alt="封面预览" />
+            <span>
+              封面已保存 · {formatPlayer(thumbnail.time)} · 1280×720
+              <small title={thumbnail.path}>{thumbnail.path}</small>
+            </span>
+            <button type="button" className="btn-ghost" onClick={() => void window.lightrec.revealPath(thumbnail.path)}>打开位置</button>
+          </div>
+        )}
         <div className="facts">
           <div><span>分辨率</span><strong>{resolutionDetail(result.width, result.height)}</strong></div>
           <div><span>母版</span><strong>{result.videoCodec === 'hevc' ? 'HEVC' : 'H.264'} · {result.fps} fps{result.chroma444 ? ' · 4:4:4' : ''}</strong></div>

@@ -14,7 +14,7 @@ import { createLogger, parseFfmpegStats, type AppLogger } from './logger'
 import { startExport, startTrackExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { buildDenoisePreviewArgs, buildNoiseFloorArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, denoiseFilter, even, micStreamIndex, parseNoiseFloor, type CameraMode, type EncoderKind } from './plan'
+import { buildDenoisePreviewArgs, buildNoiseFloorArgs, buildThumbnailArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, denoiseFilter, even, micStreamIndex, parseNoiseFloor, thumbnailSuffix, type CameraMode, type EncoderKind } from './plan'
 import { runCommand } from './proc'
 import { dropSegments, purgeStaleSessions, removeDir, samePath, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
@@ -41,6 +41,7 @@ import type {
   RegionInit,
   RegionRect,
   Settings,
+  ThumbnailResult,
 } from '../shared/types'
 import { DEFAULT_DEVICE_ID, type DenoiseLevel, type ShortsOptions, defaultPrompterBounds, shortsCrop, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
 import { autoQuality, type MachineProfile } from '../shared/quality'
@@ -175,6 +176,7 @@ function releaseResult(): void {
   const result = state.result
   if (result && resultExported) removeDir(path.dirname(result.previewPath), log)
   resultExported = false
+  lastThumbnailPath = null
 }
 
 /** Chromium reports an HDR desktop as a PQ / scRGB / *_HDR colour space. */
@@ -844,6 +846,9 @@ function closeCountdown(): void {
 
 /** Length of each A/B listening clip. */
 const DENOISE_CLIP_SECONDS = 8
+
+/** The last cover image captured for the current recording, so the export page can show it. */
+let lastThumbnailPath: string | null = null
 
 /** The raw and denoised A/B clips live next to the preview, inside the session folder. */
 function denoiseClipPaths(previewPath: string): [string, string] {
@@ -1785,6 +1790,34 @@ function registerIpc(): void {
     // A query string defeats the media cache, since the same file name is reused for each clip.
     return `${mediaUrl(output)}?t=${Date.now()}`
   })
+  // Saves the frame at `time` as a 1280×720 PNG cover image next to the exports.
+  ipcMain.handle('export:thumbnail', async (_event, time: number): Promise<ThumbnailResult> => {
+    const result = state.result
+    if (!result) return { error: '还没有可截取的录像' }
+    // The very last timestamp may hold no frame; stay one frame inside the recording.
+    const lastFrame = Math.max(0, result.durationSec - 1 / Math.max(1, result.fps || 30))
+    const at = Math.min(Math.max(0, Number.isFinite(time) ? time : 0), lastFrame)
+    try {
+      ensureDir(state.settings.saveDir)
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : '无法创建保存目录' }
+    }
+    const base = `${result.filename.replace(/\.mp4$/i, '')}${thumbnailSuffix(at)}`
+    let output = path.join(state.settings.saveDir, `${base}.png`)
+    for (let n = 2; fs.existsSync(output); n += 1) output = path.join(state.settings.saveDir, `${base}-${n}.png`)
+    const startedAt = Date.now()
+    const run = await runCommand(ffmpegBin, buildThumbnailArgs({ input: result.previewPath, output, time: at, width: result.width, height: result.height }), 30000)
+      .catch((error: unknown) => ({ code: -1, stderr: error instanceof Error ? error.message : String(error) }))
+    if (run.code !== 0 || !fs.existsSync(output)) {
+      fs.rmSync(output, { force: true })
+      const error = compactError(run.stderr) || '截取封面失败'
+      logEvent('export', 'thumbnail_done', { status: 'error', timeSec: at, error }, 'error')
+      return { error }
+    }
+    lastThumbnailPath = output
+    logEvent('export', 'thumbnail_done', { status: 'done', timeSec: at, elapsedMs: Date.now() - startedAt, outputBytes: fs.statSync(output).size })
+    return { path: output, url: `${mediaUrl(output)}?t=${Date.now()}`, time: at }
+  })
   ipcMain.handle('export:cursor-path', () => (state.result ? readCursorPath(state.result) : null))
   ipcMain.handle('export:cancel', async () => {
     // The export:start handler records the outcome and broadcasts it.
@@ -1993,6 +2026,7 @@ async function boot(): Promise<void> {
             state.result.previewPath,
             ...(state.result.previewMicPath ? [state.result.previewMicPath] : []),
             ...denoiseClipPaths(state.result.previewPath),
+            ...(lastThumbnailPath ? [lastThumbnailPath] : []),
           ]
         : [],
     log,

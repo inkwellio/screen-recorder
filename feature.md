@@ -29,8 +29,12 @@
   - 只导出 WAV 不算"已导出录像"，离开导出页不会清理母版。
   - 做法见 `electron/plan.ts` 的 `buildTrackExportArgs` 和 `electron/main.ts` 的 `exportTracks`。
 
-- [ ] **截取封面图**：在导出页预览里暂停到某一帧，一键存成 1280×720 的 PNG，作为缩略图素材。
-  - 用 ffmpeg 按当前播放时间取一帧（`-ss <时间> -frames:v 1`），缩放到 1280×720。
+- [x] **截取封面图**：在导出页预览里暂停到某一帧，一键存成 1280×720 的 PNG，作为缩略图素材。
+  - 已完成：播放条右侧"截取封面"，先暂停再按当前播放时间从母版取一帧（`-ss <时间> -frames:v 1`，精确到帧），存到保存目录，文件名 `<录像名>-封面-01-23.png`；保存后显示缩略图，可"打开位置"。
+  - 母版是全范围 BT.709，转 RGB 时显式指定，白不会变灰（测试里检查白 = 255、黑 = 0）。
+  - 16:9 直接缩放；其它比例整幅居中、两边用模糊背景填充，不裁不拉伸。
+  - 预览放不了的母版（HEVC / 4:4:4）也能截，用进度条的时间。
+  - 做法见 `electron/plan.ts` 的 `buildThumbnailArgs` / `thumbnailFilter` 和 `electron/main.ts` 的 `export:thumbnail`。
 
 - [ ] **按键显示**：录教程时屏幕角落显示按下的快捷键，比如 `Ctrl + Shift + P`。
   - 需要全局键盘钩子（可加到 `native/audio/lightrec-audio.cpp` 的 helper 里，和鼠标钩子并列）。

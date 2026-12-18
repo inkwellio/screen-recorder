@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { buildAttempts } from '../electron/attempts'
 import { ByteQueue } from '../electron/audio-feed'
 import { parseDshowList, parseWasapiList } from '../electron/devices'
-import { buildConcatArgs, buildExportArgs, buildRecordArgs, buildTrackExportArgs, concatList, describeResolution, even } from '../electron/plan'
+import { buildConcatArgs, buildExportArgs, buildRecordArgs, buildThumbnailArgs, buildTrackExportArgs, thumbnailSuffix, concatList, describeResolution, even } from '../electron/plan'
 
 describe('record plan', () => {
   it('builds a Windows ddagrab capture with two audio tracks and a circular camera', () => {
@@ -103,6 +103,17 @@ describe('record plan', () => {
     assert.match(args, /-i in\.mp4 -map 0:a:0 -c:a pcm_s24le -ar 48000 -f wav -rf64 auto sys\.wav -map 0:a:1 -af highpass=f=80 -c:a pcm_s24le .*mic\.wav$/)
     assert.ok(!args.includes('-map 0:v'))
     assert.throws(() => buildTrackExportArgs('in.mp4', []))
+  })
+
+  it('grabs one full-range frame as a 1280×720 PNG, letterboxing only non-16:9 masters', () => {
+    const wide = buildThumbnailArgs({ input: 'in.mp4', output: 'c.png', time: 83.4567, width: 2560, height: 1440 }).join(' ')
+    assert.match(wide, /-ss 83\.457 -i in\.mp4 -map 0:v:0 -frames:v 1 -vf scale=1280:720:in_range=full:in_color_matrix=bt709:\S+,format=rgb24 .*-c:v png c\.png$/)
+    assert.ok(!wide.includes('overlay'))
+    const square = buildThumbnailArgs({ input: 'in.mp4', output: 'c.png', time: -1, width: 1440, height: 1080 }).join(' ')
+    assert.match(square, /-ss 0\.000 /)
+    assert.match(square, /force_original_aspect_ratio=decrease.*overlay=\(W-w\)\/2:\(H-h\)\/2/)
+    assert.equal(thumbnailSuffix(83.9), '-封面-01-23')
+    assert.equal(thumbnailSuffix(3723), '-封面-1-02-03')
   })
 
   it('orders Windows capture attempts with ddagrab before gdigrab', () => {
