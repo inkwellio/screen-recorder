@@ -173,6 +173,8 @@ export interface Settings {
   micDenoise: DenoiseLevel
   /** Mix system audio and microphone into one output track on export. */
   mixAudio: boolean
+  /** Landscape exports zoom in towards clicks and follow the cursor (needs a recorded cursor path). Off by default. */
+  autoZoom?: boolean
 }
 
 export interface DraftConfig {

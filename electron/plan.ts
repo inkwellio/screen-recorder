@@ -590,6 +590,8 @@ export function buildExportArgs(options: {
   mixAudio?: boolean
   /** Video encoder to use (defaults to software libx264). */
   encoder?: EncoderKind
+  /** Auto zoom (landscape presets): a sendcmd script, relative to ffmpeg's cwd, and the master size. */
+  zoom?: { commandsFile: string; width: number; height: number } | null
 }): string[] {
   // Shorts is a YouTube upload too: limited range, 4:2:0, at most 60 fps.
   const high = options.preset === 'high' || options.preset === 'shorts'
@@ -602,6 +604,7 @@ export function buildExportArgs(options: {
     vf = shortsFilter(options.shorts) + capFps
   } else {
     vf = [`scale=in_range=full:out_range=${high ? 'tv' : 'full'}:flags=fast_bilinear`, `format=${pix}`].join(',') + capFps
+    if (options.zoom) vf = `${zoomFilter(options.zoom)},${vf}`
   }
   const args = [
     '-hide_banner', '-y', '-loglevel', 'info', '-progress', 'pipe:1', '-nostats',
@@ -625,6 +628,20 @@ export function buildExportArgs(options: {
   if (options.hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000')
   args.push('-movflags', '+faststart', options.output)
   return args
+}
+
+/**
+ * Auto zoom: sendcmd scales the whole frame up by the zoom factor and moves a fixed-size crop
+ * window over it (see shared/zoomPath.ts). The output keeps the master's size and range; ffmpeg's
+ * crop cannot change size mid-stream (it crashes), so the zoom is done by the scale in front of it.
+ * Bicubic: lanczos is about 3× slower here (the scaler is rebuilt on every zoom step) for no visible gain.
+ */
+export function zoomFilter(zoom: { commandsFile: string; width: number; height: number }): string {
+  return [
+    `sendcmd=f=${zoom.commandsFile}`,
+    `scale=w=${zoom.width}:h=${zoom.height}:in_range=full:out_range=full:flags=bicubic`,
+    `crop=w=${zoom.width}:h=${zoom.height}:x=0:y=0`,
+  ].join(',')
 }
 
 /**

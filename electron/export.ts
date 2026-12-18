@@ -36,6 +36,7 @@ export function startExport(options: {
   mixAudio?: boolean
   encoder?: EncoderKind
   shorts?: { width: number; height: number } & ShortsOptions & { follow?: { commandsFile: string; startX: number } }
+  zoom?: { commandsFile: string; width: number; height: number } | null
   /** Working directory for ffmpeg (relative files named in filters, e.g. the follow track). */
   cwd?: string
   durationSec: number
@@ -53,6 +54,7 @@ export function startExport(options: {
     mixAudio: options.mixAudio,
     encoder: options.encoder,
     shorts: options.shorts,
+    zoom: options.zoom,
   })
   return runFfmpegJob({ ...options, args, outputs: [options.output] })
 }

@@ -10,6 +10,8 @@ export interface CursorPath {
   height: number
   /** Flat [t, x, y, t, x, y, …] with t in seconds, sorted by t. */
   samples: number[]
+  /** Mouse-button presses, same layout; drive the auto zoom. Absent in recordings made before it. */
+  clicks?: number[]
 }
 
 /** One recorded segment: when its capture stopped (wall clock, ms) and how long its video is (s). */

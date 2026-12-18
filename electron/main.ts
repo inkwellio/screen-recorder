@@ -46,6 +46,7 @@ import type {
 import { DEFAULT_DEVICE_ID, type DenoiseLevel, type ShortsOptions, defaultPrompterBounds, shortsCrop, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
 import { autoQuality, type MachineProfile } from '../shared/quality'
 import { followCommands, followTrack, mapCursorSamples, type CursorPath, type SegmentTiming } from '../shared/cursorPath'
+import { zoomCommands, zoomSpans, zoomTrack } from '../shared/zoomPath'
 import { detectMachine, gpuNameFrom, machineFingerprint } from './machine'
 
 registerMediaScheme()
@@ -135,6 +136,8 @@ let session: {
   captureRect: { x: number; y: number; width: number; height: number } | null
   /** Raw cursor samples, flat [wallMs, x, y, …] in physical screen pixels, taken while recording. */
   cursorSamples: number[]
+  /** Raw mouse-button presses, same layout as cursorSamples; drive the auto zoom. */
+  cursorClicks: number[]
   /** Wall-clock time each segment's capture was asked to stop, in segment order. */
   segmentStops: number[]
   /** Avoids repeating the low-disk banner warning during one recording session. */
@@ -959,6 +962,7 @@ function showCursor(): void {
       }
       if (!recordPath || !session || state.recording.status !== 'recording') return
       const now = Date.now()
+      if (event.type === 'down') session.cursorClicks.push(now, event.x, event.y)
       if (event.type === 'move' && now - lastSample < CURSOR_SAMPLE_MS) return
       lastSample = now
       session.cursorSamples.push(now, event.x, event.y)
@@ -1105,6 +1109,7 @@ function finishCountdown(): Promise<void> {
       quality: null,
       captureRect: null,
       cursorSamples: [],
+      cursorClicks: [],
       segmentStops: [],
       diskLowWarned: false,
     }
@@ -1296,6 +1301,27 @@ function shortsExportOptions(result: RecordingResult, requested: ShortsOptions |
   return { ...base, mode, follow: { commandsFile: FOLLOW_COMMANDS_FILE, startX: track[0] ?? crop.x } }
 }
 
+const ZOOM_COMMANDS_FILE = 'auto-zoom.cmd'
+
+/**
+ * Auto zoom for a landscape export, when the switch is on and the recording has clicks: the zoom
+ * track goes to a sendcmd script next to the preview. Null means a plain export.
+ */
+function autoZoomExportOptions(result: RecordingResult, preset: ExportPreset): { commandsFile: string; width: number; height: number; zooms: number } | null {
+  if (!state.settings.autoZoom || (preset !== 'high' && preset !== 'source')) return null
+  const cursor = readCursorPath(result)
+  if (!cursor?.clicks?.length) {
+    log('auto zoom: no clicks recorded, exporting without zoom')
+    return null
+  }
+  const zooms = zoomSpans(cursor.clicks, { durationSec: result.durationSec }).length
+  if (!zooms) return null
+  // The track is in the cursor path's pixels, which are the master's.
+  const track = zoomTrack(cursor, { durationSec: result.durationSec })
+  fs.writeFileSync(path.join(path.dirname(result.previewPath), ZOOM_COMMANDS_FILE), zoomCommands(track, result.width, result.height))
+  return { commandsFile: ZOOM_COMMANDS_FILE, width: result.width, height: result.height, zooms }
+}
+
 /** Where a recording's cursor path is stored: next to its preview. */
 function cursorPathFile(previewPath: string): string {
   return path.join(path.dirname(previewPath), 'cursor.json')
@@ -1327,8 +1353,9 @@ async function saveCursorPath(
     if (!timings.length) return false
     const cursorPath = mapCursorSamples(current.cursorSamples, timings, current.captureRect, { width: info.width, height: info.height })
     if (!cursorPath.samples.length) return false
+    cursorPath.clicks = mapCursorSamples(current.cursorClicks, timings, current.captureRect, { width: info.width, height: info.height }).samples
     fs.writeFileSync(cursorPathFile(previewPath), JSON.stringify(cursorPath))
-    log(`cursor path: ${cursorPath.samples.length / 3} samples`)
+    log(`cursor path: ${cursorPath.samples.length / 3} samples, ${cursorPath.clicks.length / 3} clicks`)
     return true
   } catch (error) {
     log(`cursor path failed ${error instanceof Error ? error.message : String(error)}`)
@@ -1706,6 +1733,7 @@ function registerIpc(): void {
       fps: result.fps,
       chroma444: result.chroma444,
       shorts: preset === 'shorts' ? shortsExportOptions(result, shorts) : undefined,
+      zoom: autoZoomExportOptions(result, preset),
       cwd: path.dirname(result.previewPath),
       micDenoise: await exportMicDenoise(result),
       mixAudio: Boolean(state.settings.mixAudio && result.hasSystemAudio && result.hasMicAudio),
@@ -1724,6 +1752,7 @@ function registerIpc(): void {
       mixAudio: exportOptions.mixAudio,
       micDenoise: exportOptions.micDenoise?.level ?? 'off',
       shortsMode: shorts?.mode ?? null,
+      autoZoom: exportOptions.zoom ? exportOptions.zoom.zooms : 0,
       inputDurationSec: result.durationSec,
       width: result.width,
       height: result.height,
