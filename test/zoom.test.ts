@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { CursorPath } from '../shared/cursorPath'
-import { AUTO_ZOOM_SCALE, zoomCommands, zoomScaleCrop, zoomSpans, zoomTrack, zoomViewAt, zoomViewBox } from '../shared/zoomPath'
-import { buildExportArgs, zoomFilter } from '../electron/plan'
+import { AUTO_ZOOM_SCALE, sliceZoomTrack, zoomCommands, zoomScaleCrop, zoomSpans, zoomTrack, zoomViewAt, zoomViewBox } from '../shared/zoomPath'
+import { buildExportArgs, buildGifArgs, fileTimeLabel, zoomFilter } from '../electron/plan'
 
 const W = 1920
 const H = 1080
@@ -114,5 +114,23 @@ describe('auto zoom', () => {
     assert.match(high[high.indexOf('-vf') + 1], /^sendcmd=f=auto-zoom\.cmd,scale=w=1920.*,crop=w=1920:h=1080:x=0:y=0,scale=in_range=full:out_range=tv/)
     const plain = buildExportArgs({ input: 'in.mp4', output: 'out.mp4', preset: 'high', hasAudio: false })
     assert.ok(!plain.join(' ').includes('sendcmd'))
+  })
+
+  it('cuts the zoom track to a clip and re-times it from 0', () => {
+    const track = zoomTrack(still(1500, 300, [5]), { durationSec: 20 })
+    const clip = sliceZoomTrack(track, 4.5, 6.5)
+    assert.equal(clip.length, 2 * 30 * 3)
+    assert.deepEqual(zoomViewAt(clip, 0.5), zoomViewAt(track, 5))
+    assert.ok(sliceZoomTrack(track, 19.9, 30).length >= 3, 'a clip at the very end still has a step')
+  })
+
+  it('builds a two-pass GIF: palette first, then the clip mapped onto it', () => {
+    const { palette, gif } = buildGifArgs({ input: 'in.mp4', output: 'out.gif', palette: 'p.png', start: 3.25, end: 8.25, width: 720, fps: 15 })
+    for (const args of [palette, gif]) assert.match(args.join(' '), /-ss 3\.250 -t 5\.000 -i in\.mp4/)
+    assert.match(palette.join(' '), /-vf fps=15,scale=720:-2:in_range=full:in_color_matrix=bt709:flags=lanczos,format=rgb24,palettegen=stats_mode=full .*p\.png$/)
+    assert.match(gif.join(' '), /-i p\.png -filter_complex \[0:v:0\]fps=15,.*\[frames\];\[frames\]\[1:v\]paletteuse=dither=bayer.* -an -loop 0 out\.gif$/)
+    const zoomed = buildGifArgs({ input: 'in.mp4', output: 'out.gif', palette: 'p.png', start: 0, end: 1, width: 480, fps: 10, zoom: { commandsFile: 'gif-zoom.cmd', width: W, height: H } })
+    assert.match(zoomed.gif.join(' '), /\[0:v:0\]sendcmd=f=gif-zoom\.cmd,scale=w=1920.*crop=w=1920:h=1080:x=0:y=0,fps=10,/)
+    assert.equal(fileTimeLabel(83.9), '01-23')
   })
 })

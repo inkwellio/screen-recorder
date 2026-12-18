@@ -643,6 +643,19 @@ label.foot-item { cursor: pointer; }
 .thumb-card img { width: 96px; height: 54px; flex: none; border-radius: 6px; object-fit: cover; background: var(--inset); }
 .thumb-card > span { flex: 1; min-width: 0; }
 .thumb-card small { display: block; margin-top: 2px; color: var(--faint); font-size: 11.5px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gif-panel { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--inset); border: 1px solid var(--line); }
+.gif-range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.gif-point { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.gif-point span { color: var(--faint); font-size: 11.5px; }
+.gif-point strong { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gif-point .btn-ghost { align-self: flex-start; height: 26px; padding: 0 10px; font-size: 12px; }
+.gif-track { position: relative; height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
+.gif-track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--accent); }
+.gif-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gif-meta .btn-ghost { display: flex; align-items: center; gap: 6px; height: 28px; }
+.gif-meta .btn-ghost svg { width: 12px; height: 12px; }
+.gif-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--faint); }
+.gif-note.warn { color: #9a2f21; }
 .facts {
   display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 12px; padding: 12px 14px;
   border-radius: 12px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm);

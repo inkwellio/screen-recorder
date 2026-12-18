@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DENOISE_LEVELS, SHORTS_SIZE, shortsCrop, type AppState, type ExportPreset, type ShortsOptions, type ThumbnailResult } from '../../shared/types'
+import { DENOISE_LEVELS, GIF_DEFAULTS, SHORTS_SIZE, shortsCrop, type AppState, type ExportPreset, type GifOptions, type ShortsOptions, type ThumbnailResult } from '../../shared/types'
 import { H264_HW_MAX } from '../../electron/attempts'
+import { fileTimeLabel } from '../../electron/plan'
 import { Banner, Segmented } from '../components/chrome'
 import { DenoiseControl } from '../components/DenoiseControl'
 import { ShortsCropOverlay, ShortsPanel } from '../components/ShortsFraming'
 import { followTrack, type CursorPath } from '../../shared/cursorPath'
 import { zoomSpans, zoomTrack } from '../../shared/zoomPath'
 import { AutoZoomControl, useZoomPreview } from '../components/AutoZoom'
+import { formatClipTime, GifPanel, gifProblem } from '../components/GifPanel'
 import { IconCheck, IconExport, IconFolder, IconImage, IconPause, IconPlay } from '../components/icons'
 import { formatBytes, formatPlayer, resolutionDetail } from '../lib/format'
 import { computeMicSync } from '../lib/audioSync'
@@ -22,7 +24,13 @@ const presets: Array<{ id: ExportPreset; title: string; tag: string; desc: strin
   { id: 'source', title: '原画质', tag: 'near-lossless', desc: '近乎无损保留细节，适合导入剪辑软件二次调色' },
   { id: 'shorts', title: 'Shorts 竖屏', tag: '9:16 · 1080×1920', desc: '从横屏画面裁出竖屏版，直接上传 YouTube Shorts' },
   { id: 'tracks', title: '单独音轨', tag: 'WAV · 24-bit', desc: '系统声音和麦克风各存一个 WAV，方便在剪辑软件里分别处理' },
+  { id: 'gif', title: 'GIF 动图', tag: '选取片段', desc: '把其中一段存成循环播放的 GIF，适合放进推文、文档和 README' },
 ]
+
+/** A fresh GIF stretch: the first few seconds of the recording. */
+function defaultGif(durationSec: number): GifOptions {
+  return { start: 0, end: Math.min(durationSec, GIF_DEFAULTS.length), width: GIF_DEFAULTS.width, fps: GIF_DEFAULTS.fps }
+}
 
 export function ExportScreen({ state }: { state: AppState }) {
   const result = state.result
@@ -37,6 +45,7 @@ export function ExportScreen({ state }: { state: AppState }) {
   const [cursorPath, setCursorPath] = useState<CursorPath | null>(null)
   const [thumbnail, setThumbnail] = useState<ThumbnailResult | null>(null)
   const [capturing, setCapturing] = useState(false)
+  const [gif, setGif] = useState<GifOptions>(() => defaultGif(state.result?.durationSec ?? 0))
   // Stable, so the follow preview loop is not restarted on every render.
   const getVideo = useCallback(() => videoRef.current, [])
   const syncStatsRef = useRef({ samples: 0, sumAbsMs: 0, maxAbsMs: 0, nudgeCount: 0, seekCount: 0 })
@@ -149,9 +158,26 @@ export function ExportScreen({ state }: { state: AppState }) {
     return followTrack(cursorPath, { cropWidth: shortsCrop(result0.width, result0.height, 0.5).width, durationSec: result0.durationSec })
   }, [cursorPath, result0])
 
-  // Auto zoom applies to the landscape presets; the preview shows the same track the export uses.
+  // A new recording starts with a fresh GIF stretch.
+  useEffect(() => setGif((prev) => ({ ...defaultGif(result0?.durationSec ?? 0), width: prev.width, fps: prev.fps })), [result0?.previewPath, result0?.durationSec])
+
+  // With the GIF preset chosen, the preview loops over the chosen stretch, so what plays is what the GIF holds.
+  const gifChosen = preset === 'gif'
+  useEffect(() => {
+    const video = videoRef.current
+    if (!gifChosen || !playing || !video || gif.end - gif.start <= 0) return undefined
+    let frame = 0
+    const loop = () => {
+      if (video.currentTime >= gif.end || video.currentTime < gif.start - 0.25) video.currentTime = gif.start
+      frame = requestAnimationFrame(loop)
+    }
+    frame = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(frame)
+  }, [gifChosen, playing, gif.start, gif.end])
+
+  // Auto zoom applies to the landscape presets and the GIF; the preview shows the same track the export uses.
   const autoZoomOn = Boolean(state.settings.autoZoom)
-  const landscape = preset === 'high' || preset === 'source'
+  const landscape = preset === 'high' || preset === 'source' || preset === 'gif'
   const zoomCount = useMemo(
     () => (cursorPath?.clicks?.length && result0 ? zoomSpans(cursorPath.clicks, { durationSec: result0.durationSec }).length : 0),
     [cursorPath, result0],
@@ -204,9 +230,20 @@ export function ExportScreen({ state }: { state: AppState }) {
   // Mirrors the naming in the main process (a -2, -3 … suffix is added if the file exists).
   const baseName = result.filename.replace(/\.mp4$/i, '')
   const wavOnly = preset === 'tracks'
+  const gifIssue = gifChosen ? gifProblem(gif) : null
+  const gifWidth = Math.min(gif.width, result.width - (result.width % 2))
+  const gifHeight = Math.max(2, Math.round((gifWidth * result.height) / result.width / 2) * 2)
   const outNames = wavOnly
     ? tracks.map((title) => `${baseName}-${title}.wav`)
-    : [`${baseName}${preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''}.mp4`]
+    : gifChosen
+      ? [`${baseName}-GIF-${fileTimeLabel(gif.start)}.gif`]
+      : [`${baseName}${preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''}.mp4`]
+  const previewGif = () => {
+    const video = videoRef.current
+    if (!video) return
+    video.currentTime = gif.start
+    void video.play()
+  }
   const denoiseName = result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off'
     ? DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name
     : null
@@ -369,6 +406,16 @@ export function ExportScreen({ state }: { state: AppState }) {
             </button>
           ))}
         </div>
+        {gifChosen && (
+          <GifPanel
+            gif={gif}
+            onChange={setGif}
+            currentTime={() => (!unplayable && videoRef.current ? videoRef.current.currentTime : time)}
+            duration={result.durationSec}
+            maxWidth={result.width}
+            onPreview={previewGif}
+          />
+        )}
         {preset === 'shorts' && (
           <ShortsPanel width={result.width} height={result.height} durationSec={result.durationSec} options={shorts} onChange={setShorts} hasCursorPath={Boolean(result.hasCursorPath && track?.length)} />
         )}
@@ -385,7 +432,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             }
           />
         )}
-        {bothTracks && !wavOnly && (
+        {bothTracks && !wavOnly && !gifChosen && (
           <div className="denoise">
             <div className="denoise-h">
               <span className="row-label">
@@ -405,7 +452,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             </div>
           </div>
         )}
-        {result.hasMicAudio && (
+        {result.hasMicAudio && !gifChosen && (
           <DenoiseControl
             level={state.settings.micDenoise ?? 'off'}
             currentTime={() => videoRef.current?.currentTime ?? 0}
@@ -422,7 +469,11 @@ export function ExportScreen({ state }: { state: AppState }) {
           {outNames.map((name, i) => (
             <div key={name}><dt>{wavOnly ? tracks[i] : '文件名'}</dt><dd title={name}>{name}</dd></div>
           ))}
-          {wavOnly ? (
+          {gifChosen ? (<>
+            <div><dt>片段</dt><dd>{formatClipTime(gif.start)} – {formatClipTime(gif.end)}（{Math.max(0, gif.end - gif.start).toFixed(1)} 秒）</dd></div>
+            <div><dt>画面</dt><dd>GIF · {gifWidth}×{gifHeight} · {gif.fps} fps · 循环播放 · 无声音</dd></div>
+            {autoZoomOn && zoomCount > 0 && <div><dt>效果</dt><dd>自动跟随放大</dd></div>}
+          </>) : wavOnly ? (
             <div><dt>音频</dt><dd>WAV · PCM 24-bit · 48 kHz · {tracks.length} 个文件{denoiseName ? ` · 麦克风降噪（${denoiseName}）` : ''}</dd></div>
           ) : (<>
           <div><dt>视频</dt><dd>{preset === 'shorts' ? `${SHORTS_SIZE.width}×${SHORTS_SIZE.height} · ` : ''}H.264 · {hwCapable ? '硬件加速' : (youtube ? 'CRF 18' : 'CRF 6')} · {youtube ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
@@ -449,14 +500,14 @@ export function ExportScreen({ state }: { state: AppState }) {
           <button
             type="button"
             className={running ? 'export-btn running' : 'export-btn'}
-            disabled={running}
+            disabled={running || Boolean(gifIssue)}
             style={{ ['--p' as string]: `${running ? pct : 0}%` }}
-            onClick={() => void window.lightrec.exportVideo(preset, preset === 'shorts' ? shorts : undefined)}
+            onClick={() => void window.lightrec.exportVideo(preset, preset === 'shorts' ? shorts : undefined, gifChosen ? gif : undefined)}
           >
             <span className="export-fill" aria-hidden />
             <span className="export-label">
               <IconExport />
-              {running ? `正在导出 ${pct}%` : done ? '再导出一份' : preset === 'shorts' ? '导出 Shorts' : wavOnly ? '导出 WAV' : '导出 MP4'}
+              {running ? `正在导出 ${pct}%` : done ? '再导出一份' : preset === 'shorts' ? '导出 Shorts' : wavOnly ? '导出 WAV' : gifChosen ? '导出 GIF' : '导出 MP4'}
             </span>
           </button>
           {running && (

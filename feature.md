@@ -36,6 +36,12 @@
   - 预览放不了的母版（HEVC / 4:4:4）也能截，用进度条的时间。
   - 做法见 `electron/plan.ts` 的 `buildThumbnailArgs` / `thumbnailFilter` 和 `electron/main.ts` 的 `export:thumbnail`。
 
+- [x] **导出 GIF 片段**：把录像里想要的一段存成循环播放的 GIF，方便放进推文、文档和 README。
+  - 已完成：导出页第五个预设"GIF 动图"。播放到想要的位置点"设为当前位置"选起点、终点，选中预设时预览只循环播放这一段；宽度 480 / 720 / 960（不放大超过原宽），帧率 10 / 15 / 20。
+  - 片段最长 60 秒，超过 15 秒提示文件会很大；文件名 `<录像名>-GIF-00-03.gif`；打开"自动跟随放大"时 GIF 里也有同样的放大。
+  - 做法：两遍 ffmpeg，先 `palettegen` 生成 256 色调色板，再 `paletteuse`（bayer 抖动 + 只重绘变化区域）。一遍完成要把所有帧留在内存里等调色板，长片段会占用超过 1 GB。转 RGB 时显式指定全范围 BT.709，白不发灰。自动放大的轨迹按片段起点切出并从 0 重新计时（`sliceZoomTrack`）。见 `electron/plan.ts` 的 `buildGifArgs` 和 `electron/export.ts` 的 `startGifExport`。
+  - 1080p 录像导出 5 秒、720 宽、15 fps 的 GIF 约 2 秒，文件约 1.7 MB（测试画面，实际内容会有差别）。
+
 - [ ] **按键显示**：录教程时屏幕角落显示按下的快捷键，比如 `Ctrl + Shift + P`。
   - 需要全局键盘钩子（可加到 `native/audio/lightrec-audio.cpp` 的 helper 里，和鼠标钩子并列）。
   - 显示窗口要被录进画面（不能开内容保护），默认只显示组合键，避免把普通打字内容录进去。

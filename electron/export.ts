@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { compactError } from './engine'
-import { buildExportArgs, buildTrackExportArgs, type EncoderKind, type TrackOutput } from './plan'
+import { buildExportArgs, buildGifArgs, buildTrackExportArgs, type EncoderKind, type TrackOutput } from './plan'
 import type { DenoiseLevel, ExportPreset, ShortsOptions } from '../shared/types'
 
 export type ExportOutcome =
@@ -28,7 +28,7 @@ export function startExport(options: {
   ffmpeg: string
   input: string
   output: string
-  preset: Exclude<ExportPreset, 'tracks'>
+  preset: Exclude<ExportPreset, 'tracks' | 'gif'>
   hasAudio: boolean
   fps?: number
   chroma444?: boolean
@@ -70,6 +70,64 @@ export function startTrackExport(options: {
 }): ExportHandle {
   const args = buildTrackExportArgs(options.input, options.tracks)
   return runFfmpegJob({ ...options, args, outputs: options.tracks.map((track) => track.output) })
+}
+
+/** The palette pass is quick next to the encoding pass; this is its share of the progress bar. */
+const GIF_PALETTE_SHARE = 0.3
+
+/**
+ * Exports a stretch of the recording as a GIF: a palette pass, then the GIF pass with that
+ * palette. The palette is a temporary file, removed either way; a cancel stops whichever pass runs.
+ */
+export function startGifExport(options: {
+  ffmpeg: string
+  input: string
+  output: string
+  /** Temporary palette image (a .png beside the preview). */
+  palette: string
+  start: number
+  end: number
+  width: number
+  fps: number
+  zoom?: { commandsFile: string; width: number; height: number } | null
+  /** Working directory for ffmpeg (the zoom commands file is named relative to it). */
+  cwd?: string
+  onProgress: (progress: number) => void
+  log: (line: string) => void
+}): ExportHandle {
+  const args = buildGifArgs(options)
+  const durationSec = Math.max(0.05, options.end - options.start)
+  let current: ExportHandle | null = null
+  let cancelled = false
+  const removePalette = () => fs.rmSync(options.palette, { force: true })
+  const done = (async (): Promise<ExportOutcome> => {
+    try {
+      current = runFfmpegJob({
+        ...options, args: args.palette, outputs: [options.palette], durationSec,
+        onProgress: (p) => options.onProgress(p * GIF_PALETTE_SHARE),
+      })
+      const first = await current.done
+      if (cancelled) return { status: 'cancelled' }
+      if (first.status !== 'done') return first
+      if (!fs.existsSync(options.palette)) return { status: 'error', error: '生成 GIF 调色板失败' }
+      current = runFfmpegJob({
+        ...options, args: args.gif, outputs: [options.output], durationSec,
+        onProgress: (p) => options.onProgress(GIF_PALETTE_SHARE + p * (1 - GIF_PALETTE_SHARE)),
+      })
+      const second = await current.done
+      return cancelled ? { status: 'cancelled' } : second
+    } finally {
+      removePalette()
+    }
+  })()
+  return {
+    done,
+    async cancel() {
+      cancelled = true
+      await current?.cancel()
+      await done
+    },
+  }
 }
 
 /** Runs one ffmpeg export with progress and cancel; on failure or cancel every output is removed. */

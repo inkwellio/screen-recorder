@@ -11,10 +11,10 @@ import { isLoopbackName, listDevices, pickCameraMode, probeCameraModes, type Dev
 import { compactError, LiveEncode, remuxPreview } from './engine'
 import { classifyDiskSpace, DISK_CHECK_INTERVAL_MS, DISK_CRITICAL_BYTES, formatDiskSize, freeDiskBytes, freeDiskBytesAsync } from './disk'
 import { createLogger, parseFfmpegStats, type AppLogger } from './logger'
-import { startExport, startTrackExport, type ExportHandle } from './export'
+import { startExport, startGifExport, startTrackExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { buildDenoisePreviewArgs, buildNoiseFloorArgs, buildThumbnailArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, denoiseFilter, even, micStreamIndex, parseNoiseFloor, thumbnailSuffix, type CameraMode, type EncoderKind } from './plan'
+import { buildDenoisePreviewArgs, buildNoiseFloorArgs, buildThumbnailArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, denoiseFilter, even, micStreamIndex, fileTimeLabel, parseNoiseFloor, thumbnailSuffix, type CameraMode, type EncoderKind } from './plan'
 import { runCommand } from './proc'
 import { dropSegments, purgeStaleSessions, removeDir, samePath, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
@@ -43,10 +43,11 @@ import type {
   Settings,
   ThumbnailResult,
 } from '../shared/types'
+import { GIF_FPS, GIF_MAX_SECONDS, GIF_MIN_SECONDS, GIF_WIDTHS, type GifOptions } from '../shared/types'
 import { DEFAULT_DEVICE_ID, type DenoiseLevel, type ShortsOptions, defaultPrompterBounds, shortsCrop, HDR_NOTE, PROMPTER_MIN, resolveFps } from '../shared/types'
 import { autoQuality, type MachineProfile } from '../shared/quality'
 import { followCommands, followTrack, mapCursorSamples, type CursorPath, type SegmentTiming } from '../shared/cursorPath'
-import { zoomCommands, zoomSpans, zoomTrack } from '../shared/zoomPath'
+import { sliceZoomTrack, zoomCommands, zoomSpans, zoomTrack } from '../shared/zoomPath'
 import { detectMachine, gpuNameFrom, machineFingerprint } from './machine'
 
 registerMediaScheme()
@@ -1308,7 +1309,16 @@ const ZOOM_COMMANDS_FILE = 'auto-zoom.cmd'
  * track goes to a sendcmd script next to the preview. Null means a plain export.
  */
 function autoZoomExportOptions(result: RecordingResult, preset: ExportPreset): { commandsFile: string; width: number; height: number; zooms: number } | null {
-  if (!state.settings.autoZoom || (preset !== 'high' && preset !== 'source')) return null
+  if (preset !== 'high' && preset !== 'source') return null
+  const zoom = autoZoomTrack(result)
+  if (!zoom) return null
+  fs.writeFileSync(path.join(path.dirname(result.previewPath), ZOOM_COMMANDS_FILE), zoomCommands(zoom.track, result.width, result.height))
+  return { commandsFile: ZOOM_COMMANDS_FILE, width: result.width, height: result.height, zooms: zoom.zooms }
+}
+
+/** The whole recording's zoom track, when the switch is on and the recording has clicks to zoom to. */
+function autoZoomTrack(result: RecordingResult): { track: Float32Array; zooms: number } | null {
+  if (!state.settings.autoZoom) return null
   const cursor = readCursorPath(result)
   if (!cursor?.clicks?.length) {
     log('auto zoom: no clicks recorded, exporting without zoom')
@@ -1317,9 +1327,85 @@ function autoZoomExportOptions(result: RecordingResult, preset: ExportPreset): {
   const zooms = zoomSpans(cursor.clicks, { durationSec: result.durationSec }).length
   if (!zooms) return null
   // The track is in the cursor path's pixels, which are the master's.
-  const track = zoomTrack(cursor, { durationSec: result.durationSec })
-  fs.writeFileSync(path.join(path.dirname(result.previewPath), ZOOM_COMMANDS_FILE), zoomCommands(track, result.width, result.height))
-  return { commandsFile: ZOOM_COMMANDS_FILE, width: result.width, height: result.height, zooms }
+  return { track: zoomTrack(cursor, { durationSec: result.durationSec }), zooms }
+}
+
+const GIF_ZOOM_COMMANDS_FILE = 'gif-zoom.cmd'
+
+/** The renderer's GIF request, clamped to the recording and to the offered sizes and rates. */
+function sanitizeGif(result: RecordingResult, requested: Partial<GifOptions> | undefined): GifOptions | null {
+  const duration = result.durationSec
+  const start = Math.min(Math.max(0, Number(requested?.start) || 0), Math.max(0, duration - GIF_MIN_SECONDS))
+  const end = Math.min(duration, Math.max(start + GIF_MIN_SECONDS, Number(requested?.end) || 0))
+  if (!(end - start >= GIF_MIN_SECONDS - 1e-6) || end - start > GIF_MAX_SECONDS + 1e-6) return null
+  const width = (GIF_WIDTHS as readonly number[]).includes(Number(requested?.width)) ? Number(requested?.width) : 720
+  const fps = (GIF_FPS as readonly number[]).includes(Number(requested?.fps)) ? Number(requested?.fps) : 15
+  // Never upscale: a narrow region recording keeps its own width.
+  return { start, end, width: Math.min(width, even(result.width)), fps }
+}
+
+/** The 'gif' preset: one stretch of the recording as a looping GIF, with the auto zoom when it is on. */
+async function exportGif(result: RecordingResult, requested: Partial<GifOptions> | undefined): Promise<void> {
+  const preset: ExportPreset = 'gif'
+  const gif = sanitizeGif(result, requested)
+  if (!gif) {
+    state.exportJob = { status: 'error', progress: 0, preset, outputPath: null, error: `GIF 片段需在 ${GIF_MIN_SECONDS} 秒到 ${GIF_MAX_SECONDS} 秒之间` }
+    broadcast()
+    return
+  }
+  try {
+    ensureDir(state.settings.saveDir)
+  } catch (error) {
+    state.exportJob = { status: 'error', progress: 0, preset, outputPath: null, error: error instanceof Error ? error.message : '无法创建保存目录' }
+    broadcast()
+    return
+  }
+  const base = `${result.filename.replace(/\.mp4$/i, '')}-GIF-${fileTimeLabel(gif.start)}`
+  let output = path.join(state.settings.saveDir, `${base}.gif`)
+  for (let n = 2; fs.existsSync(output); n += 1) output = path.join(state.settings.saveDir, `${base}-${n}.gif`)
+  state.exportJob = { status: 'running', progress: 0, preset, outputPath: output, error: null }
+  broadcast()
+  const sessionDir = path.dirname(result.previewPath)
+  const zoom = autoZoomTrack(result)
+  if (zoom) {
+    const clipTrack = sliceZoomTrack(zoom.track, gif.start, gif.end)
+    fs.writeFileSync(path.join(sessionDir, GIF_ZOOM_COMMANDS_FILE), zoomCommands(clipTrack, result.width, result.height))
+  }
+  const startedAt = Date.now()
+  logEvent('export', 'export_start', { preset, ...gif, autoZoom: Boolean(zoom), inputDurationSec: result.durationSec })
+  const job = startGifExport({
+    ffmpeg: ffmpegBin,
+    input: result.previewPath,
+    output,
+    palette: path.join(sessionDir, 'gif-palette.png'),
+    ...gif,
+    zoom: zoom ? { commandsFile: GIF_ZOOM_COMMANDS_FILE, width: result.width, height: result.height } : null,
+    cwd: sessionDir,
+    onProgress: (progress: number) => {
+      state.exportJob.progress = progress
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('export:progress', progress)
+    },
+    log,
+  })
+  exportJob = job
+  const outcome = await job.done
+  exportJob = null
+  logEvent('export', 'export_done', {
+    preset,
+    status: outcome.status,
+    elapsedMs: Date.now() - startedAt,
+    clipSec: Number((gif.end - gif.start).toFixed(2)),
+    outputBytes: outcome.status === 'done' && fs.existsSync(output) ? fs.statSync(output).size : 0,
+    error: outcome.status === 'error' ? outcome.error : null,
+  }, outcome.status === 'error' ? 'error' : 'info')
+  if (outcome.status === 'done') {
+    state.exportJob = { ...state.exportJob, status: 'done', progress: 1, error: null }
+  } else if (outcome.status === 'cancelled') {
+    state.exportJob = { ...state.exportJob, status: 'idle', progress: 0, outputPath: null, error: '已取消导出' }
+  } else {
+    state.exportJob = { ...state.exportJob, status: 'error', outputPath: null, error: outcome.error }
+  }
+  broadcast()
 }
 
 /** Where a recording's cursor path is stored: next to its preview. */
@@ -1703,10 +1789,11 @@ function registerIpc(): void {
   })
   ipcMain.handle('countdown:done', () => finishCountdown())
   ipcMain.handle('countdown:cancel', () => cancelCountdown())
-  ipcMain.handle('export:start', async (_event, preset: ExportPreset, shorts?: ShortsOptions) => {
+  ipcMain.handle('export:start', async (_event, preset: ExportPreset, shorts?: ShortsOptions, gif?: Partial<GifOptions>) => {
     const result = state.result
     if (!result || exportJob) return
     if (preset === 'tracks') return exportTracks(result)
+    if (preset === 'gif') return exportGif(result, gif)
     const base = result.filename.replace(/\.mp4$/i, '')
     const suffix = preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''
     let output = path.join(state.settings.saveDir, `${base}${suffix}.mp4`)

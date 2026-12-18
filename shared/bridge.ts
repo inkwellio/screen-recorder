@@ -5,6 +5,7 @@ import type {
   ShortsOptions,
   DraftConfig,
   ExportPreset,
+  GifOptions,
   LogCategory,
   LogLevel,
   RegionInit,
@@ -35,7 +36,8 @@ export interface LightRecBridge {
   toggleCamera: () => Promise<void>
   finishCountdown: () => Promise<void>
   cancelCountdown: () => Promise<void>
-  exportVideo: (preset: ExportPreset, shorts?: ShortsOptions) => Promise<void>
+  /** Starts an export; `shorts` frames a Short, `gif` picks the stretch and size of a GIF. */
+  exportVideo: (preset: ExportPreset, shorts?: ShortsOptions, gif?: GifOptions) => Promise<void>
   cancelExport: () => Promise<void>
   /** The current recording's cursor path, for previewing the follow-the-mouse Short. */
   cursorPath: () => Promise<CursorPath | null>
