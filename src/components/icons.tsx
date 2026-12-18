@@ -57,6 +57,9 @@ export const IconHotkey = (props: IconProps) => (
 export const IconSave = (props: IconProps) => (
   <svg {...base(props)}><path d="M6 4h9l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" /><path d="M8 4v5h7M8 20v-6h8v6" /></svg>
 )
+export const IconImage = (props: IconProps) => (
+  <svg {...base(props)}><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m4 17 5-4.5 3.5 3 3-2.5L20 17" /></svg>
+)
 export const IconExport = (props: IconProps) => (
   <svg {...base(props)}><path d="M12 4v10M8 8l4-4 4 4" /><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" /></svg>
 )

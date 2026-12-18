@@ -10,7 +10,7 @@ import { startExport, startTrackExport } from '../electron/export'
 import { followCommands, followTrack, followXAt } from '../shared/cursorPath'
 import { shortsCrop } from '../shared/types'
 import { probeMedia } from '../electron/media-info'
-import { buildDenoisePreviewArgs, buildExportArgs, denoiseFilter, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
+import { buildDenoisePreviewArgs, buildExportArgs, buildThumbnailArgs, denoiseFilter, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
 
 const ffmpeg = resolveFfmpeg()
 const ffprobe = resolveFfprobe()
@@ -154,6 +154,36 @@ describe('ffmpeg pipeline', () => {
       assert.equal(info.audioStreams, 1)
       const measured = await peakHz(file)
       assert.ok(Math.abs(measured - hz) < 20, `${file}: expected ~${hz} Hz, got ${measured}`)
+    }
+  })
+
+  it('saves a cover frame as a 1280×720 PNG with full-range colour, for 16:9 and other shapes', async () => {
+    // RGB bytes of one pixel of a PNG, read back through ffmpeg.
+    const pixel = (file: string, x: number, y: number) => new Promise<number[]>((resolve, reject) => {
+      const child = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', file, '-vf', `crop=1:1:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: ['ignore', 'pipe', 'ignore'] })
+      const chunks: Buffer[] = []
+      child.stdout.on('data', (buf: Buffer) => chunks.push(buf))
+      child.on('error', reject)
+      child.on('close', () => resolve([...Buffer.concat(chunks)]))
+    })
+    // Left half white, right half black: a range mistake would show up as 235 / 16. RGB like a real
+    // screen capture (lavfi's own YUV colours are limited range, so white would already be 235).
+    const spec = (w: number, h: number) => `color=c=white:size=${w / 2}x${h}:rate=30[l];color=c=black:size=${w / 2}x${h}:rate=30[r];[l][r]hstack,format=rgb24`
+    for (const [w, h] of [[640, 360], [480, 360]]) {
+      const master = path.join(outDir, `cover-${w}x${h}.mp4`)
+      const req: RecordRequest = { ...base(master, false), video: { type: 'lavfi', spec: spec(w, h) }, pip: null, audio: { type: 'none' } }
+      const recorded = await run(withDuration(buildRecordArgs(req), 2))
+      assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+      const cover = path.join(outDir, `cover-${w}x${h}.png`)
+      const made = await run(buildThumbnailArgs({ input: master, output: cover, time: 1, width: w, height: h }))
+      assert.equal(made.code, 0, made.stderr.slice(-800))
+      const info = await probeMedia(ffprobe, cover)
+      assert.equal(`${info.width}x${info.height}`, '1280x720')
+      // Sample inside the picture: for 4:3 the frame spans x 160…1120.
+      const white = await pixel(cover, w === 640 ? 300 : 400, 360)
+      const black = await pixel(cover, w === 640 ? 980 : 880, 360)
+      assert.ok(white.every((v) => v >= 250), `${w}x${h} white came out ${white}`)
+      assert.ok(black.every((v) => v <= 5), `${w}x${h} black came out ${black}`)
     }
   })
 

@@ -503,6 +503,51 @@ export function buildTrackExportArgs(input: string, tracks: TrackOutput[]): stri
   return args
 }
 
+/** YouTube's recommended thumbnail size. */
+export const THUMBNAIL_SIZE = { width: 1280, height: 720 }
+
+/**
+ * Video filter for a 1280×720 RGB thumbnail. The master is full-range BT.709; that is stated
+ * explicitly so the RGB conversion does not wash out or crush the colours. A 16:9 master is scaled
+ * straight to size; any other shape is kept whole and centred over a blurred, darkened fill,
+ * so nothing is cropped or stretched.
+ */
+export function thumbnailFilter(width: number, height: number): string {
+  const { width: W, height: H } = THUMBNAIL_SIZE
+  const toRgb = 'in_range=full:in_color_matrix=bt709'
+  if (width > 0 && height > 0 && Math.abs(width / height - W / H) < 0.01) {
+    return `scale=${W}:${H}:${toRgb}:flags=lanczos,format=rgb24`
+  }
+  return [
+    `scale=${toRgb}:flags=bilinear,format=gbrp,split[bgsrc][fgsrc]`,
+    // Blurred at quarter size and scaled back up, as for the Shorts fill.
+    `[bgsrc]scale=${W / 4}:${H / 4}:force_original_aspect_ratio=increase:flags=bilinear,crop=${W / 4}:${H / 4},boxblur=luma_radius=10:luma_power=2,scale=${W}:${H}:flags=bilinear,lutrgb=r=val*0.88:g=val*0.88:b=val*0.88[bg]`,
+    `[fgsrc]scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos[fg]`,
+    '[bg][fg]overlay=(W-w)/2:(H-h)/2,format=rgb24',
+  ].join(';')
+}
+
+/** One frame of the master at `time` (seconds) as a 1280×720 PNG. */
+export function buildThumbnailArgs(options: { input: string; output: string; time: number; width: number; height: number }): string[] {
+  return [
+    '-hide_banner', '-y', '-loglevel', 'error',
+    // Input seeking is frame-accurate when transcoding: it decodes from the previous keyframe.
+    '-ss', Math.max(0, options.time).toFixed(3), '-i', options.input,
+    '-map', '0:v:0', '-frames:v', '1', '-vf', thumbnailFilter(options.width, options.height),
+    '-update', '1', '-c:v', 'png', options.output,
+  ]
+}
+
+/** "-封面-01-23" for 83 s, "-封面-1-02-03" past an hour; no ":" since Windows forbids it in names. */
+export function thumbnailSuffix(time: number): string {
+  const total = Math.max(0, Math.floor(time))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `-封面-${h ? `${h}-` : ''}${pad(m)}-${pad(s)}`
+}
+
 /** YouTube plays back at most 60 fps, so higher-rate masters are resampled for that preset. */
 export const YOUTUBE_MAX_FPS = 60
 

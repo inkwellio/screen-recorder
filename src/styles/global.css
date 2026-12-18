@@ -633,6 +633,16 @@ label.foot-item { cursor: pointer; }
 }
 .play-mini svg { width: 14px; height: 14px; }
 .play-mini:hover { filter: brightness(1.2); }
+.snap-btn { flex: none; display: flex; align-items: center; gap: 6px; }
+.snap-btn svg { width: 15px; height: 15px; }
+.snap-btn:disabled { opacity: 0.6; }
+.thumb-card {
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 8px; border-radius: 12px; font-size: 12.5px; font-weight: 650;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); animation: pop 0.25s var(--ease);
+}
+.thumb-card img { width: 96px; height: 54px; flex: none; border-radius: 6px; object-fit: cover; background: var(--inset); }
+.thumb-card > span { flex: 1; min-width: 0; }
+.thumb-card small { display: block; margin-top: 2px; color: var(--faint); font-size: 11.5px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .facts {
   display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 12px; padding: 12px 14px;
   border-radius: 12px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm);

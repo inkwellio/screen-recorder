@@ -237,6 +237,9 @@ export interface RecordingResult {
   chroma444: boolean
 }
 
+/** Outcome of saving a cover image: the PNG's path and a URL the renderer can show, or an error. */
+export type ThumbnailResult = { path: string; url: string; time: number } | { error: string }
+
 export interface ExportJob {
   status: 'idle' | 'running' | 'done' | 'error'
   progress: number

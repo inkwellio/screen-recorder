@@ -10,6 +10,7 @@ import type {
   RegionInit,
   RegionRect,
   Settings,
+  ThumbnailResult,
   WindowInfo,
 } from './types'
 import type { CursorPath } from './cursorPath'
@@ -40,6 +41,8 @@ export interface LightRecBridge {
   cursorPath: () => Promise<CursorPath | null>
   /** URL of an A/B clip of the mic track from `start` (seconds); level 'off' gives the raw clip. */
   denoiseClip: (start: number, level: DenoiseLevel) => Promise<string | null>
+  /** Saves the frame at `time` (seconds) as a 1280×720 PNG cover image in the save folder. */
+  captureThumbnail: (time: number) => Promise<ThumbnailResult>
   revealPath: (target: string) => Promise<void>
   openLogDir: () => Promise<void>
   logEvent: (category: LogCategory, event: string, data?: Record<string, unknown>, level?: LogLevel) => void
