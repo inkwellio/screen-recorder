@@ -15,7 +15,7 @@ SetFont "Microsoft YaHei UI" 9
 
 !ifndef BUILD_UNINSTALLER
   !define MUI_WELCOMEPAGE_TITLE "欢迎安装 LightRec"
-  !define MUI_WELCOMEPAGE_TEXT "轻量、清晰的 Windows 录屏工具，专为 YouTube 创作者准备。$\r$\n$\r$\n•  全屏、区域、窗口录制，系统声音与麦克风两条独立音轨$\r$\n•  提词器、麦克风降噪、Shorts 竖屏导出$\r$\n$\r$\n点击「下一步」继续。"
+  !define MUI_WELCOMEPAGE_TEXT "轻量、清晰的 Windows 录屏工具，专为创作者创造。$\r$\n$\r$\n•  全屏、区域、窗口录制，系统声音与麦克风两条独立音轨$\r$\n•  提词器、麦克风降噪、Shorts 竖屏导出$\r$\n$\r$\n点击「下一步」继续。"
   !define MUI_FINISHPAGE_TITLE "LightRec 安装完成"
   !define MUI_FINISHPAGE_TEXT "一切就绪，可以开始录制了。$\r$\n$\r$\n点击「完成」关闭安装程序。"
   !define MUI_FINISHPAGE_RUN_TEXT "立即启动 LightRec"

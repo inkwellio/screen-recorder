@@ -124,7 +124,7 @@ async function render(html, width, height, file) {
 
 const artDir = path.join(buildDir, 'installer-art')
 const KINDS = [
-  { kind: 'sidebar', base: SIDEBAR, html: (k) => sidebar('专为 YouTube 创作者', k) },
+  { kind: 'sidebar', base: SIDEBAR, html: (k) => sidebar('专为创作者创造', k) },
   { kind: 'unsidebar', base: SIDEBAR, html: (k) => sidebar('感谢使用', k) },
   { kind: 'header', base: HEADER, html: header },
 ]
