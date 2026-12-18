@@ -5,8 +5,28 @@ export type PipPosition = 'tl' | 'tr' | 'bl' | 'br'
 export type PipShape = 'circle' | 'square'
 export type AppView = 'setup' | 'settings' | 'export'
 export type RecordStatus = 'idle' | 'countdown' | 'recording' | 'paused' | 'finalizing'
-/** 'tracks' writes each audio track (system audio, microphone) to its own WAV instead of a video. */
-export type ExportPreset = 'high' | 'source' | 'shorts' | 'tracks'
+/**
+ * 'tracks' writes each audio track (system audio, microphone) to its own WAV instead of a video;
+ * 'gif' writes a chosen stretch of the recording as an animated GIF.
+ */
+export type ExportPreset = 'high' | 'source' | 'shorts' | 'tracks' | 'gif'
+
+/** A stretch of the recording to export as a looping GIF. Times in seconds on the video timeline. */
+export interface GifOptions {
+  start: number
+  end: number
+  /** Output width in pixels (height follows the aspect ratio); never above the recording's own width. */
+  width: number
+  fps: number
+}
+
+export const GIF_WIDTHS = [480, 720, 960] as const
+export const GIF_FPS = [10, 15, 20] as const
+export const GIF_DEFAULTS = { width: 720, fps: 15, length: 5 }
+/** GIF files grow quickly: a hint above this length, and a hard limit. */
+export const GIF_WARN_SECONDS = 15
+export const GIF_MAX_SECONDS = 60
+export const GIF_MIN_SECONDS = 0.2
 
 /** How a landscape recording becomes a 9:16 Short. */
 export interface ShortsOptions {

@@ -538,14 +538,60 @@ export function buildThumbnailArgs(options: { input: string; output: string; tim
   ]
 }
 
-/** "-封面-01-23" for 83 s, "-封面-1-02-03" past an hour; no ":" since Windows forbids it in names. */
-export function thumbnailSuffix(time: number): string {
+/** "01-23" for 83 s, "1-02-03" past an hour; no ":" since Windows forbids it in file names. */
+export function fileTimeLabel(time: number): string {
   const total = Math.max(0, Math.floor(time))
   const h = Math.floor(total / 3600)
   const m = Math.floor((total % 3600) / 60)
   const s = total % 60
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `-封面-${h ? `${h}-` : ''}${pad(m)}-${pad(s)}`
+  return `${h ? `${h}-` : ''}${pad(m)}-${pad(s)}`
+}
+
+/** "-封面-01-23" for a cover taken at 83 s. */
+export function thumbnailSuffix(time: number): string {
+  return `-封面-${fileTimeLabel(time)}`
+}
+
+/**
+ * Frames of a GIF before colour reduction: the optional auto zoom (at the master's size), the GIF
+ * frame rate, then the GIF size. The master is full-range BT.709, stated explicitly so the RGB
+ * conversion keeps blacks black and whites white.
+ */
+function gifFrames(options: { width: number; fps: number; zoom?: { commandsFile: string; width: number; height: number } | null }): string {
+  const parts = options.zoom ? [zoomFilter(options.zoom)] : []
+  parts.push(`fps=${options.fps}`, `scale=${options.width}:-2:in_range=full:in_color_matrix=bt709:flags=lanczos`, 'format=rgb24')
+  return parts.join(',')
+}
+
+/**
+ * A GIF in two passes: the first builds a 256-colour palette from the clip, the second maps the
+ * frames onto it. One pass (split + palettegen + paletteuse) would hold every frame in memory until
+ * the palette is ready, over a gigabyte for a long clip. Ordered (bayer) dithering keeps flat screen
+ * colours clean and compresses well; diff_mode=rectangle redraws only the part that changed.
+ */
+export function buildGifArgs(options: {
+  input: string
+  output: string
+  palette: string
+  start: number
+  end: number
+  width: number
+  fps: number
+  /** Zoom commands timed from the clip's start (see sliceZoomTrack). */
+  zoom?: { commandsFile: string; width: number; height: number } | null
+}): { palette: string[]; gif: string[] } {
+  const clip = ['-ss', Math.max(0, options.start).toFixed(3), '-t', Math.max(0.05, options.end - options.start).toFixed(3), '-i', options.input]
+  const head = ['-hide_banner', '-y', '-loglevel', 'info', '-progress', 'pipe:1', '-nostats']
+  const frames = gifFrames(options)
+  return {
+    palette: [...head, ...clip, '-map', '0:v:0', '-vf', `${frames},palettegen=stats_mode=full`, '-update', '1', '-frames:v', '1', options.palette],
+    gif: [
+      ...head, ...clip, '-i', options.palette,
+      '-filter_complex', `[0:v:0]${frames}[frames];[frames][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
+      '-an', '-loop', '0', options.output,
+    ],
+  }
 }
 
 /** YouTube plays back at most 60 fps, so higher-rate masters are resampled for that preset. */

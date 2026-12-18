@@ -6,10 +6,10 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { resolveFfmpeg, resolveFfprobe } from '../electron/binaries'
 import { LiveEncode, remuxPreview } from '../electron/engine'
-import { startExport, startTrackExport } from '../electron/export'
+import { startExport, startGifExport, startTrackExport } from '../electron/export'
 import { followCommands, followTrack, followXAt } from '../shared/cursorPath'
 import { shortsCrop } from '../shared/types'
-import { zoomCommands, zoomTrack } from '../shared/zoomPath'
+import { sliceZoomTrack, zoomCommands, zoomTrack } from '../shared/zoomPath'
 import { probeMedia } from '../electron/media-info'
 import { buildDenoisePreviewArgs, buildExportArgs, buildThumbnailArgs, denoiseFilter, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
 
@@ -221,6 +221,76 @@ describe('ffmpeg pipeline', () => {
     assert.ok(Math.abs(start - 125) < 10, `start ${start}`)
     assert.ok(zoomed < 60, `zoomed into the black half, got ${zoomed}`)
     assert.ok(Math.abs(end - 125) < 10, `end ${end}`)
+  })
+
+  it('exports a GIF of a chosen stretch: right size, frame count and true colours, zoom in step', async () => {
+    const master = path.join(outDir, 'gif-master.mp4')
+    const spec = 'color=c=white:size=320x360:rate=30[l];color=c=black:size=320x360:rate=30[r];[l][r]hstack,format=rgb24'
+    const recorded = await run(withDuration(buildRecordArgs({ ...base(master, false), video: { type: 'lavfi', spec }, pip: null, audio: { type: 'none' } }), 4))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    const decode = (file: string, vf: string) => new Promise<{ bytes: number[]; stderr: string }>((resolve, reject) => {
+      const child = spawn(ffmpeg, ['-hide_banner', '-i', file, '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const chunks: Buffer[] = []
+      let stderr = ''
+      child.stdout.on('data', (buf: Buffer) => chunks.push(buf))
+      child.stderr.on('data', (buf: Buffer) => { stderr += buf.toString() })
+      child.on('error', reject)
+      child.on('close', () => resolve({ bytes: [...Buffer.concat(chunks)], stderr }))
+    })
+
+    // Plain GIF of 1.0–2.0 s at 10 fps, 320 wide.
+    const plain = path.join(outDir, 'clip.gif')
+    const palette = path.join(outDir, 'gif-palette.png')
+    let last = 0
+    const job = startGifExport({ ffmpeg, input: master, output: plain, palette, start: 1, end: 2, width: 320, fps: 10, onProgress: (p) => { last = p }, log: () => undefined })
+    assert.deepEqual(await job.done, { status: 'done' })
+    assert.equal(last, 1)
+    assert.ok(!fs.existsSync(palette), 'the palette is temporary')
+    const info = await probeMedia(ffprobe, plain)
+    assert.equal(`${info.width}x${info.height}`, '320x180')
+    const frames = (await decode(plain, 'null')).bytes.length / (320 * 180 * 3)
+    assert.ok(frames >= 9 && frames <= 11, `expected ~10 frames, got ${frames}`)
+    // White stays white and black stays black (a colour-range mistake gives 235 / 16; the palette may be off by one).
+    const white = (await decode(plain, 'select=eq(n\\,0),crop=1:1:80:90')).bytes
+    const black = (await decode(plain, 'select=eq(n\\,0),crop=1:1:240:90')).bytes
+    assert.ok(white.length === 3 && white.every((v) => v >= 250), `white came out ${white}`)
+    assert.ok(black.length === 3 && black.every((v) => v <= 5), `black came out ${black}`)
+
+    // With auto zoom: a click in the black half at 2 s; the clip 1.5–3.5 s is zoomed in there by its middle.
+    const cursor = { width: 640, height: 360, samples: [0, 600, 50, 4, 600, 50], clicks: [2, 600, 50] }
+    const track = zoomTrack(cursor, { durationSec: 4 })
+    fs.writeFileSync(path.join(outDir, 'gif-zoom.cmd'), zoomCommands(sliceZoomTrack(track, 1.5, 3.5), 640, 360))
+    const zoomed = path.join(outDir, 'clip-zoom.gif')
+    const zjob = startGifExport({
+      ffmpeg, input: master, output: zoomed, palette, start: 1.5, end: 3.5, width: 320, fps: 10, cwd: outDir,
+      zoom: { commandsFile: 'gif-zoom.cmd', width: 640, height: 360 }, onProgress: () => undefined, log: () => undefined,
+    })
+    assert.deepEqual(await zjob.done, { status: 'done' })
+    // Share of white pixels in frame n: half and half unzoomed, mostly black once zoomed into the right.
+    const whiteShare = async (n: number) => {
+      const px = (await decode(zoomed, `select=eq(n\\,${n})`)).bytes
+      let white = 0
+      for (let i = 0; i < px.length; i += 3) if (px[i] > 128) white += 1
+      return white / (px.length / 3)
+    }
+    // Frame 6 is 2.1 s on the recording: just after the click, fully zoomed.
+    const share = await whiteShare(6)
+    assert.ok(share < 0.2, `expected the zoomed GIF frame to be mostly black, white share ${share}`)
+  })
+
+  it('cancels a GIF export and leaves neither the GIF nor its palette behind', async () => {
+    const master = path.join(outDir, 'long.mp4')
+    if (!fs.existsSync(master)) {
+      const recorded = await run(withDuration(buildRecordArgs({ ...base(master, false), video: { type: 'lavfi', spec: 'testsrc2=size=1280x720:rate=30' }, pip: null }), 20))
+      assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    }
+    const output = path.join(outDir, 'cancelled.gif')
+    const palette = path.join(outDir, 'cancelled-palette.png')
+    const job = startGifExport({ ffmpeg, input: master, output, palette, start: 0, end: 20, width: 960, fps: 20, onProgress: () => undefined, log: () => undefined })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await job.cancel()
+    assert.deepEqual(await job.done, { status: 'cancelled' })
+    assert.ok(!fs.existsSync(output) && !fs.existsSync(palette))
   })
 
   it('records 4:4:4 and keeps it only in the near-lossless export', async () => {

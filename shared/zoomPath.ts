@@ -173,6 +173,17 @@ export function zoomViewAt(track: Float32Array, t: number, fps = ZOOM_FPS): Zoom
   return { z: track[i], x: track[i + 1], y: track[i + 2] }
 }
 
+/**
+ * The part of a zoom track from start to end (seconds), re-timed to begin at 0: a clip exported
+ * on its own (a GIF) starts its own timeline at 0, so its zoom commands must too.
+ */
+export function sliceZoomTrack(track: Float32Array, start: number, end: number, fps = ZOOM_FPS): Float32Array {
+  const steps = track.length / 3
+  const from = Math.min(steps, Math.max(0, Math.floor(start * fps + 1e-6)))
+  const to = Math.min(steps, Math.max(from + 1, Math.ceil(end * fps - 1e-6)))
+  return track.slice(from * 3, to * 3)
+}
+
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2)
 
 /**
