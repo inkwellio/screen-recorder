@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { compactError } from './engine'
-import { buildExportArgs, type EncoderKind } from './plan'
+import { buildExportArgs, buildTrackExportArgs, type EncoderKind, type TrackOutput } from './plan'
 import type { DenoiseLevel, ExportPreset, ShortsOptions } from '../shared/types'
 
 export type ExportOutcome =
@@ -28,7 +28,7 @@ export function startExport(options: {
   ffmpeg: string
   input: string
   output: string
-  preset: ExportPreset
+  preset: Exclude<ExportPreset, 'tracks'>
   hasAudio: boolean
   fps?: number
   chroma444?: boolean
@@ -54,6 +54,33 @@ export function startExport(options: {
     encoder: options.encoder,
     shorts: options.shorts,
   })
+  return runFfmpegJob({ ...options, args, outputs: [options.output] })
+}
+
+/** Exports each audio track of the master to its own WAV (system audio and microphone apart). */
+export function startTrackExport(options: {
+  ffmpeg: string
+  input: string
+  tracks: TrackOutput[]
+  durationSec: number
+  onProgress: (progress: number) => void
+  log: (line: string) => void
+}): ExportHandle {
+  const args = buildTrackExportArgs(options.input, options.tracks)
+  return runFfmpegJob({ ...options, args, outputs: options.tracks.map((track) => track.output) })
+}
+
+/** Runs one ffmpeg export with progress and cancel; on failure or cancel every output is removed. */
+function runFfmpegJob(options: {
+  ffmpeg: string
+  args: string[]
+  outputs: string[]
+  cwd?: string
+  durationSec: number
+  onProgress: (progress: number) => void
+  log: (line: string) => void
+}): ExportHandle {
+  const { args } = options
   options.log(`export ${args.join(' ')}`)
   const proc = spawn(options.ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, cwd: options.cwd })
   let cancelled = false
@@ -68,10 +95,12 @@ export function startExport(options: {
   })
 
   const removePartial = () => {
-    try {
-      fs.rmSync(options.output, { force: true })
-    } catch (error) {
-      options.log(`无法删除未完成的导出 ${error instanceof Error ? error.message : String(error)}`)
+    for (const output of options.outputs) {
+      try {
+        fs.rmSync(output, { force: true })
+      } catch (error) {
+        options.log(`无法删除未完成的导出 ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
   }
 

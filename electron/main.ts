@@ -11,10 +11,10 @@ import { isLoopbackName, listDevices, pickCameraMode, probeCameraModes, type Dev
 import { compactError, LiveEncode, remuxPreview } from './engine'
 import { classifyDiskSpace, DISK_CHECK_INTERVAL_MS, DISK_CRITICAL_BYTES, formatDiskSize, freeDiskBytes, freeDiskBytesAsync } from './disk'
 import { createLogger, parseFfmpegStats, type AppLogger } from './logger'
-import { startExport, type ExportHandle } from './export'
+import { startExport, startTrackExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { buildDenoisePreviewArgs, buildNoiseFloorArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, even, micStreamIndex, parseNoiseFloor, type CameraMode, type EncoderKind } from './plan'
+import { buildDenoisePreviewArgs, buildNoiseFloorArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, denoiseFilter, even, micStreamIndex, parseNoiseFloor, type CameraMode, type EncoderKind } from './plan'
 import { runCommand } from './proc'
 import { dropSegments, purgeStaleSessions, removeDir, samePath, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
@@ -1440,6 +1440,85 @@ function stopRecording(): Promise<void> {
   })
 }
 
+/**
+ * One WAV per recorded track, named after the recording ("<name>-系统声音.wav", "<name>-麦克风.wav").
+ * Both files share one -2, -3 … suffix, picked so neither exists yet.
+ */
+function trackExportPaths(result: RecordingResult): { streamIndex: number; output: string; title: string }[] {
+  const base = result.filename.replace(/\.mp4$/i, '')
+  const tracks: { streamIndex: number; title: string }[] = []
+  if (result.hasSystemAudio) tracks.push({ streamIndex: 0, title: '系统声音' })
+  const mic = micStreamIndex(result.hasSystemAudio, result.hasMicAudio)
+  if (mic !== null) tracks.push({ streamIndex: mic, title: '麦克风' })
+  const named = (n: number) => tracks.map((track) => ({
+    ...track,
+    output: path.join(state.settings.saveDir, `${base}-${track.title}${n > 1 ? `-${n}` : ''}.wav`),
+  }))
+  let n = 1
+  while (named(n).some((track) => fs.existsSync(track.output))) n += 1
+  return named(n)
+}
+
+/** The 'tracks' preset: system audio and microphone each to its own WAV, mic denoising applied. */
+async function exportTracks(result: RecordingResult): Promise<void> {
+  const preset: ExportPreset = 'tracks'
+  if (!result.hasSystemAudio && !result.hasMicAudio) {
+    state.exportJob = { status: 'error', progress: 0, preset, outputPath: null, error: '这段录像没有音轨' }
+    broadcast()
+    return
+  }
+  try {
+    ensureDir(state.settings.saveDir)
+  } catch (error) {
+    state.exportJob = { status: 'error', progress: 0, preset, outputPath: null, error: error instanceof Error ? error.message : '无法创建保存目录' }
+    broadcast()
+    return
+  }
+  const paths = trackExportPaths(result)
+  const outputs = paths.map((track) => track.output)
+  state.exportJob = { status: 'running', progress: 0, preset, outputPath: outputs[0], outputPaths: outputs, error: null }
+  broadcast()
+  const micDenoise = await exportMicDenoise(result)
+  const tracks = paths.map((track) => ({
+    streamIndex: track.streamIndex,
+    output: track.output,
+    filter: micDenoise && track.streamIndex === micDenoise.streamIndex ? denoiseFilter(micDenoise.level, micDenoise.noiseFloorDb) : null,
+  }))
+  const startedAt = Date.now()
+  logEvent('export', 'export_start', { preset, tracks: paths.map((track) => track.title), micDenoise: micDenoise?.level ?? 'off', inputDurationSec: result.durationSec })
+  const job = startTrackExport({
+    ffmpeg: ffmpegBin,
+    input: result.previewPath,
+    tracks,
+    durationSec: result.durationSec,
+    onProgress: (progress: number) => {
+      state.exportJob.progress = progress
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('export:progress', progress)
+    },
+    log,
+  })
+  exportJob = job
+  const outcome = await job.done
+  exportJob = null
+  const outputBytes = outcome.status === 'done' ? outputs.reduce((sum, file) => sum + (fs.existsSync(file) ? fs.statSync(file).size : 0), 0) : 0
+  logEvent('export', 'export_done', {
+    preset,
+    status: outcome.status,
+    elapsedMs: Date.now() - startedAt,
+    inputDurationSec: result.durationSec,
+    outputBytes,
+    error: outcome.status === 'error' ? outcome.error : null,
+  }, outcome.status === 'error' ? 'error' : 'info')
+  if (outcome.status === 'done') {
+    state.exportJob = { ...state.exportJob, status: 'done', progress: 1, error: null }
+  } else if (outcome.status === 'cancelled') {
+    state.exportJob = { ...state.exportJob, status: 'idle', progress: 0, outputPath: null, outputPaths: undefined, error: '已取消导出' }
+  } else {
+    state.exportJob = { ...state.exportJob, status: 'error', outputPath: null, outputPaths: undefined, error: outcome.error }
+  }
+  broadcast()
+}
+
 function pickExportEncoder(result: RecordingResult, preset: ExportPreset): EncoderKind {
   const high = preset === 'high' || preset === 'shorts'
   const keep444 = !high && Boolean(result.chroma444)
@@ -1595,6 +1674,7 @@ function registerIpc(): void {
   ipcMain.handle('export:start', async (_event, preset: ExportPreset, shorts?: ShortsOptions) => {
     const result = state.result
     if (!result || exportJob) return
+    if (preset === 'tracks') return exportTracks(result)
     const base = result.filename.replace(/\.mp4$/i, '')
     const suffix = preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''
     let output = path.join(state.settings.saveDir, `${base}${suffix}.mp4`)

@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { buildAttempts } from '../electron/attempts'
 import { ByteQueue } from '../electron/audio-feed'
 import { parseDshowList, parseWasapiList } from '../electron/devices'
-import { buildConcatArgs, buildExportArgs, buildRecordArgs, concatList, describeResolution, even } from '../electron/plan'
+import { buildConcatArgs, buildExportArgs, buildRecordArgs, buildTrackExportArgs, concatList, describeResolution, even } from '../electron/plan'
 
 describe('record plan', () => {
   it('builds a Windows ddagrab capture with two audio tracks and a circular camera', () => {
@@ -93,6 +93,16 @@ describe('record plan', () => {
     assert.match(nvenc444, /-c:v h264_nvenc .*-cq 12 .*-profile:v high444p -pix_fmt yuv444p/)
     const qsv444Fallback = buildExportArgs({ input: 'in.mp4', output: 'qsv444.mp4', preset: 'source', hasAudio: false, chroma444: true, encoder: 'qsv' }).join(' ')
     assert.match(qsv444Fallback, /-c:v libx264 .*-profile:v high444/)
+  })
+
+  it('exports each audio track to its own WAV, filtering only the one asked for', () => {
+    const args = buildTrackExportArgs('in.mp4', [
+      { streamIndex: 0, output: 'sys.wav' },
+      { streamIndex: 1, output: 'mic.wav', filter: 'highpass=f=80' },
+    ]).join(' ')
+    assert.match(args, /-i in\.mp4 -map 0:a:0 -c:a pcm_s24le -ar 48000 -f wav -rf64 auto sys\.wav -map 0:a:1 -af highpass=f=80 -c:a pcm_s24le .*mic\.wav$/)
+    assert.ok(!args.includes('-map 0:v'))
+    assert.throws(() => buildTrackExportArgs('in.mp4', []))
   })
 
   it('orders Windows capture attempts with ddagrab before gdigrab', () => {

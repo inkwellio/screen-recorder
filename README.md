@@ -71,6 +71,8 @@ npm run dist
 
 两条音轨在文件里的标题是「系统声音」和「麦克风」。
 
+导出页的「单独音轨」预设不出视频，而是把每条音轨各存一个 WAV（PCM 24-bit / 48 kHz，超过 4 GB 自动用 RF64），文件名是 `<录像名>-系统声音.wav` 和 `<录像名>-麦克风.wav`；麦克风降噪设置同样生效。这只是额外导出音频，不会让录像被当成已导出而清理掉中间文件。
+
 ## 窗口排除
 
 录制条、倒计时、区域选择和主窗口会调用 `setContentProtection(true)`。在 Windows 10 2004+ 上，这对应 `WDA_EXCLUDEFROMCAPTURE`，Desktop Duplication（FFmpeg `ddagrab`）采集时会跳过这些窗口。鼠标高亮层没有开内容保护，这样高亮才会进画面。
