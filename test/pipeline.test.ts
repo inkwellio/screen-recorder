@@ -9,6 +9,7 @@ import { LiveEncode, remuxPreview } from '../electron/engine'
 import { startExport, startTrackExport } from '../electron/export'
 import { followCommands, followTrack, followXAt } from '../shared/cursorPath'
 import { shortsCrop } from '../shared/types'
+import { zoomCommands, zoomTrack } from '../shared/zoomPath'
 import { probeMedia } from '../electron/media-info'
 import { buildDenoisePreviewArgs, buildExportArgs, buildThumbnailArgs, denoiseFilter, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
 
@@ -185,6 +186,41 @@ describe('ffmpeg pipeline', () => {
       assert.ok(white.every((v) => v >= 250), `${w}x${h} white came out ${white}`)
       assert.ok(black.every((v) => v <= 5), `${w}x${h} black came out ${black}`)
     }
+  })
+
+  it('auto zoom: zooms into the clicked area and back out, keeping the output size', async () => {
+    const master = path.join(outDir, 'zoom-master.mp4')
+    // Left half white, right half black (RGB, like a screen capture).
+    const spec = 'color=c=white:size=320x360:rate=30[l];color=c=black:size=320x360:rate=30[r];[l][r]hstack,format=rgb24'
+    const recorded = await run(withDuration(buildRecordArgs({ ...base(master, false), video: { type: 'lavfi', spec }, pip: null, audio: { type: 'none' } }), 4))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    // One click at the top right, in the black half, at 1 s.
+    const cursor = { width: 640, height: 360, samples: [0, 600, 50, 4, 600, 50], clicks: [1, 600, 50] }
+    const track = zoomTrack(cursor, { durationSec: 4 })
+    fs.writeFileSync(path.join(outDir, 'auto-zoom.cmd'), zoomCommands(track, 640, 360))
+    const output = path.join(outDir, 'zoomed.mp4')
+    const job = startExport({
+      ffmpeg, input: master, output, preset: 'high', hasAudio: false, durationSec: 4, cwd: outDir,
+      zoom: { commandsFile: 'auto-zoom.cmd', width: 640, height: 360 },
+      onProgress: () => undefined, log: () => undefined,
+    })
+    assert.deepEqual(await job.done, { status: 'done' })
+    const info = await probeMedia(ffprobe, output)
+    assert.equal(`${info.width}x${info.height}`, '640x360')
+    assert.ok(info.durationSec > 3.8, `duration ${info.durationSec}`)
+    // Average luma of the frame at t (limited range: black 16, white 235, half and half ≈ 125).
+    const luma = (t: number) => new Promise<number>((resolve) => {
+      const child = spawn(ffmpeg, ['-hide_banner', '-ss', String(t), '-i', output, '-frames:v', '1', '-vf', 'signalstats,metadata=print:key=lavfi.signalstats.YAVG', '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] })
+      let text = ''
+      child.stderr.on('data', (buf: Buffer) => { text += buf.toString() })
+      child.on('close', () => resolve(Number(/YAVG=([\d.]+)/.exec(text)?.[1])))
+    })
+    const start = await luma(0.1)
+    const zoomed = await luma(1.5)
+    const end = await luma(3.95)
+    assert.ok(Math.abs(start - 125) < 10, `start ${start}`)
+    assert.ok(zoomed < 60, `zoomed into the black half, got ${zoomed}`)
+    assert.ok(Math.abs(end - 125) < 10, `end ${end}`)
   })
 
   it('records 4:4:4 and keeps it only in the near-lossless export', async () => {

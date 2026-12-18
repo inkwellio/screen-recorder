@@ -49,6 +49,7 @@ export function loadPersisted(file: string, platform: string, videosDir: string)
       prompter: defaultPrompter(),
       micDenoise: 'off',
       mixAudio: true,
+      autoZoom: false,
     },
     draft: defaultDraft(),
     lastBackend: null,

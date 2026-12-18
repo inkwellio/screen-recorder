@@ -5,6 +5,8 @@ import { Banner, Segmented } from '../components/chrome'
 import { DenoiseControl } from '../components/DenoiseControl'
 import { ShortsCropOverlay, ShortsPanel } from '../components/ShortsFraming'
 import { followTrack, type CursorPath } from '../../shared/cursorPath'
+import { zoomSpans, zoomTrack } from '../../shared/zoomPath'
+import { AutoZoomControl, useZoomPreview } from '../components/AutoZoom'
 import { IconCheck, IconExport, IconFolder, IconImage, IconPause, IconPlay } from '../components/icons'
 import { formatBytes, formatPlayer, resolutionDetail } from '../lib/format'
 import { computeMicSync } from '../lib/audioSync'
@@ -146,6 +148,19 @@ export function ExportScreen({ state }: { state: AppState }) {
     if (!cursorPath || !result0) return null
     return followTrack(cursorPath, { cropWidth: shortsCrop(result0.width, result0.height, 0.5).width, durationSec: result0.durationSec })
   }, [cursorPath, result0])
+
+  // Auto zoom applies to the landscape presets; the preview shows the same track the export uses.
+  const autoZoomOn = Boolean(state.settings.autoZoom)
+  const landscape = preset === 'high' || preset === 'source'
+  const zoomCount = useMemo(
+    () => (cursorPath?.clicks?.length && result0 ? zoomSpans(cursorPath.clicks, { durationSec: result0.durationSec }).length : 0),
+    [cursorPath, result0],
+  )
+  const zoom = useMemo(() => {
+    if (!autoZoomOn || !landscape || !zoomCount || !cursorPath || !result0) return null
+    return zoomTrack(cursorPath, { durationSec: result0.durationSec })
+  }, [autoZoomOn, landscape, zoomCount, cursorPath, result0])
+  useZoomPreview(getVideo, zoom, result0?.width ?? 0, result0?.height ?? 0)
 
   useEffect(() => window.lightrec.onExportProgress(setProgress), [])
   useEffect(() => setProgress(state.exportJob.progress), [state.exportJob.progress])
@@ -357,6 +372,19 @@ export function ExportScreen({ state }: { state: AppState }) {
         {preset === 'shorts' && (
           <ShortsPanel width={result.width} height={result.height} durationSec={result.durationSec} options={shorts} onChange={setShorts} hasCursorPath={Boolean(result.hasCursorPath && track?.length)} />
         )}
+        {landscape && (
+          <AutoZoomControl
+            on={autoZoomOn}
+            zooms={zoomCount}
+            available={
+              !result.hasCursorPath
+                ? '窗口录制没有记录鼠标轨迹，无法自动放大'
+                : cursorPath && !cursorPath.clicks
+                  ? '这段录像没有记录点击（旧版本录制），无法自动放大'
+                  : null
+            }
+          />
+        )}
         {bothTracks && !wavOnly && (
           <div className="denoise">
             <div className="denoise-h">
@@ -398,6 +426,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             <div><dt>音频</dt><dd>WAV · PCM 24-bit · 48 kHz · {tracks.length} 个文件{denoiseName ? ` · 麦克风降噪（${denoiseName}）` : ''}</dd></div>
           ) : (<>
           <div><dt>视频</dt><dd>{preset === 'shorts' ? `${SHORTS_SIZE.width}×${SHORTS_SIZE.height} · ` : ''}H.264 · {hwCapable ? '硬件加速' : (youtube ? 'CRF 18' : 'CRF 6')} · {youtube ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
+          {landscape && autoZoomOn && zoomCount > 0 && <div><dt>效果</dt><dd>自动跟随放大 · {zoomCount} 处</dd></div>}
           <div><dt>色彩</dt><dd>BT.709 · {youtube ? '4:2:0 · 有限范围' : `${result.chroma444 ? '4:4:4' : '4:2:0'} · 全范围`}</dd></div>
           <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${bothTracks && mixAudio ? '合并 1 条音轨' : `${tracks.length} 条音轨`}${denoiseName ? ` · 麦克风降噪（${denoiseName}）` : ''}` : '无音频'}</dd></div>
           </>)}
