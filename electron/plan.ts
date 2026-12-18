@@ -480,6 +480,29 @@ export function buildDenoisePreviewArgs(options: {
   return args
 }
 
+/** One WAV per master audio stream; `filter` (e.g. mic denoising) applies to that file only. */
+export interface TrackOutput {
+  streamIndex: number
+  output: string
+  filter?: string | null
+}
+
+/**
+ * Writes each of the master's audio tracks to its own WAV in a single ffmpeg pass, for editing
+ * system audio and microphone separately. 24-bit / 48 kHz keeps headroom for a filtered mic track;
+ * `-rf64 auto` switches to RF64 for files past the 4 GB WAV limit (about 4 hours of stereo).
+ */
+export function buildTrackExportArgs(input: string, tracks: TrackOutput[]): string[] {
+  if (!tracks.length) throw new Error('No audio tracks to export')
+  const args = ['-hide_banner', '-y', '-loglevel', 'info', '-progress', 'pipe:1', '-nostats', '-i', input]
+  for (const track of tracks) {
+    args.push('-map', `0:a:${track.streamIndex}`)
+    if (track.filter) args.push('-af', track.filter)
+    args.push('-c:a', 'pcm_s24le', '-ar', '48000', '-f', 'wav', '-rf64', 'auto', track.output)
+  }
+  return args
+}
+
 /** YouTube plays back at most 60 fps, so higher-rate masters are resampled for that preset. */
 export const YOUTUBE_MAX_FPS = 60
 

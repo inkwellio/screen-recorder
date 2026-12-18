@@ -19,6 +19,7 @@ const presets: Array<{ id: ExportPreset; title: string; tag: string; desc: strin
   { id: 'high', title: '高画质', tag: 'H.264 · 推荐', desc: '直接上传 YouTube，兼顾清晰度与文件体积' },
   { id: 'source', title: '原画质', tag: 'near-lossless', desc: '近乎无损保留细节，适合导入剪辑软件二次调色' },
   { id: 'shorts', title: 'Shorts 竖屏', tag: '9:16 · 1080×1920', desc: '从横屏画面裁出竖屏版，直接上传 YouTube Shorts' },
+  { id: 'tracks', title: '单独音轨', tag: 'WAV · 24-bit', desc: '系统声音和麦克风各存一个 WAV，方便在剪辑软件里分别处理' },
 ]
 
 export function ExportScreen({ state }: { state: AppState }) {
@@ -167,7 +168,15 @@ export function ExportScreen({ state }: { state: AppState }) {
   const bothTracks = result.hasSystemAudio && result.hasMicAudio
   const mixAudio = state.settings.mixAudio ?? true
   // Mirrors the naming in the main process (a -2, -3 … suffix is added if the file exists).
-  const outName = `${result.filename.replace(/\.mp4$/i, '')}${preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''}.mp4`
+  const baseName = result.filename.replace(/\.mp4$/i, '')
+  const wavOnly = preset === 'tracks'
+  const outNames = wavOnly
+    ? tracks.map((title) => `${baseName}-${title}.wav`)
+    : [`${baseName}${preset === 'source' ? '-原画质' : preset === 'shorts' ? '-Shorts' : ''}.mp4`]
+  const denoiseName = result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off'
+    ? DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name
+    : null
+  const donePaths = state.exportJob.outputPaths ?? (state.exportJob.outputPath ? [state.exportJob.outputPath] : [])
   const youtube = preset !== 'source'
   const hwCapable = Boolean(state.machine?.h264.length)
     && (preset === 'shorts' || (result.width <= H264_HW_MAX && result.height <= H264_HW_MAX))
@@ -281,7 +290,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             <span className="icon-blob"><IconExport /></span>
             <span>
               导出设置
-              <small>选择画质预设后导出为 MP4</small>
+              <small>选择画质预设后导出为 MP4，或单独导出音轨</small>
             </span>
           </div>
         </div>
@@ -293,7 +302,8 @@ export function ExportScreen({ state }: { state: AppState }) {
               type="button"
               role="radio"
               aria-checked={preset === item.id}
-              disabled={running}
+              disabled={running || (item.id === 'tracks' && !tracks.length)}
+              title={item.id === 'tracks' && !tracks.length ? '这段录像没有音轨' : undefined}
               className={preset === item.id ? 'preset on' : 'preset'}
               onClick={() => setPreset(item.id)}
             >
@@ -308,7 +318,7 @@ export function ExportScreen({ state }: { state: AppState }) {
         {preset === 'shorts' && (
           <ShortsPanel width={result.width} height={result.height} durationSec={result.durationSec} options={shorts} onChange={setShorts} hasCursorPath={Boolean(result.hasCursorPath && track?.length)} />
         )}
-        {bothTracks && (
+        {bothTracks && !wavOnly && (
           <div className="denoise">
             <div className="denoise-h">
               <span className="row-label">
@@ -342,10 +352,16 @@ export function ExportScreen({ state }: { state: AppState }) {
           </button>
         </div>
         <dl className="out-spec">
-          <div><dt>文件名</dt><dd title={outName}>{outName}</dd></div>
+          {outNames.map((name, i) => (
+            <div key={name}><dt>{wavOnly ? tracks[i] : '文件名'}</dt><dd title={name}>{name}</dd></div>
+          ))}
+          {wavOnly ? (
+            <div><dt>音频</dt><dd>WAV · PCM 24-bit · 48 kHz · {tracks.length} 个文件{denoiseName ? ` · 麦克风降噪（${denoiseName}）` : ''}</dd></div>
+          ) : (<>
           <div><dt>视频</dt><dd>{preset === 'shorts' ? `${SHORTS_SIZE.width}×${SHORTS_SIZE.height} · ` : ''}H.264 · {hwCapable ? '硬件加速' : (youtube ? 'CRF 18' : 'CRF 6')} · {youtube ? Math.min(result.fps, 60) : result.fps} fps</dd></div>
           <div><dt>色彩</dt><dd>BT.709 · {youtube ? '4:2:0 · 有限范围' : `${result.chroma444 ? '4:4:4' : '4:2:0'} · 全范围`}</dd></div>
-          <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${bothTracks && mixAudio ? '合并 1 条音轨' : `${tracks.length} 条音轨`}${result.hasMicAudio && (state.settings.micDenoise ?? 'off') !== 'off' ? ` · 麦克风降噪（${DENOISE_LEVELS.find((item) => item.id === state.settings.micDenoise)?.name}）` : ''}` : '无音频'}</dd></div>
+          <div><dt>音频</dt><dd>{tracks.length ? `AAC 192 kbps · ${bothTracks && mixAudio ? '合并 1 条音轨' : `${tracks.length} 条音轨`}${denoiseName ? ` · 麦克风降噪（${denoiseName}）` : ''}` : '无音频'}</dd></div>
+          </>)}
         </dl>
         </div>
         <Banner error={state.exportJob.error} warning={state.warning} />
@@ -355,7 +371,7 @@ export function ExportScreen({ state }: { state: AppState }) {
               <span className="done-icon"><IconCheck /></span>
               <span>
                 导出完成
-                <small title={state.exportJob.outputPath!}>{state.exportJob.outputPath}</small>
+                {donePaths.map((file) => <small key={file} title={file}>{file}</small>)}
               </span>
               <button type="button" className="btn-ghost" onClick={() => void window.lightrec.revealPath(state.exportJob.outputPath!)}>
                 打开位置
@@ -372,7 +388,7 @@ export function ExportScreen({ state }: { state: AppState }) {
             <span className="export-fill" aria-hidden />
             <span className="export-label">
               <IconExport />
-              {running ? `正在导出 ${pct}%` : done ? '再导出一份' : preset === 'shorts' ? '导出 Shorts' : '导出 MP4'}
+              {running ? `正在导出 ${pct}%` : done ? '再导出一份' : preset === 'shorts' ? '导出 Shorts' : wavOnly ? '导出 WAV' : '导出 MP4'}
             </span>
           </button>
           {running && (

@@ -6,11 +6,11 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { resolveFfmpeg, resolveFfprobe } from '../electron/binaries'
 import { LiveEncode, remuxPreview } from '../electron/engine'
-import { startExport } from '../electron/export'
+import { startExport, startTrackExport } from '../electron/export'
 import { followCommands, followTrack, followXAt } from '../shared/cursorPath'
 import { shortsCrop } from '../shared/types'
 import { probeMedia } from '../electron/media-info'
-import { buildDenoisePreviewArgs, buildExportArgs, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
+import { buildDenoisePreviewArgs, buildExportArgs, denoiseFilter, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
 
 const ffmpeg = resolveFfmpeg()
 const ffprobe = resolveFfprobe()
@@ -113,6 +113,50 @@ describe('ffmpeg pipeline', () => {
     assert.deepEqual(await job.done, { status: 'cancelled' })
     assert.ok(!fs.existsSync(output))
   })
+  it('exports system audio and mic as two WAVs, denoising only the mic', async () => {
+    const master = path.join(outDir, 'tracks-master.mp4')
+    const req: RecordRequest = {
+      ...base(master, false),
+      pip: null,
+      audio: {
+        type: 'lavfi-pair',
+        system: { spec: 'sine=frequency=440:sample_rate=48000', volume: 100 },
+        mic: { spec: 'sine=frequency=660:sample_rate=48000', volume: 100 },
+      },
+    }
+    const recorded = await run(withDuration(buildRecordArgs(req), 2))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    const sys = path.join(outDir, 'tracks-系统声音.wav')
+    const mic = path.join(outDir, 'tracks-麦克风.wav')
+    let last = 0
+    const job = startTrackExport({
+      ffmpeg, input: master, durationSec: 2,
+      tracks: [{ streamIndex: 0, output: sys }, { streamIndex: 1, output: mic, filter: denoiseFilter('light', -60) }],
+      onProgress: (p) => { last = p }, log: () => undefined,
+    })
+    assert.deepEqual(await job.done, { status: 'done' })
+    assert.equal(last, 1)
+    // Each WAV holds its own tone: 440 Hz for system audio, 660 Hz for the mic.
+    const peakHz = async (file: string) => {
+      const text = await new Promise<string>((resolve) => {
+        const child = spawn(ffmpeg, ['-hide_banner', '-i', file, '-af', 'atrim=0.5:1.5,aresample=48000,pan=mono|c0=c0,astats=measure_perchannel=Zero_crossings_rate:measure_overall=none', '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] })
+        let out = ''
+        child.stderr.on('data', (buf: Buffer) => { out += buf.toString() })
+        child.on('close', () => resolve(out))
+      })
+      // Zero-crossing rate is crossings per sample; a sine crosses twice per period.
+      return (Number(/Zero crossings rate:\s*([\d.]+)/.exec(text)?.[1]) * 48000) / 2
+    }
+    for (const [file, hz] of [[sys, 440], [mic, 660]] as const) {
+      const info = await probeMedia(ffprobe, file)
+      assert.ok(info.durationSec > 1.8 && info.durationSec < 2.3, `${file} lasts ${info.durationSec}s`)
+      assert.equal(info.width, 0)
+      assert.equal(info.audioStreams, 1)
+      const measured = await peakHz(file)
+      assert.ok(Math.abs(measured - hz) < 20, `${file}: expected ~${hz} Hz, got ${measured}`)
+    }
+  })
+
   it('records 4:4:4 and keeps it only in the near-lossless export', async () => {
     const master = path.join(outDir, 'master444.mp4')
     const req = { ...base(master, false), pip: null, chroma444: true }

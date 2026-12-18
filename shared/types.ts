@@ -5,7 +5,8 @@ export type PipPosition = 'tl' | 'tr' | 'bl' | 'br'
 export type PipShape = 'circle' | 'square'
 export type AppView = 'setup' | 'settings' | 'export'
 export type RecordStatus = 'idle' | 'countdown' | 'recording' | 'paused' | 'finalizing'
-export type ExportPreset = 'high' | 'source' | 'shorts'
+/** 'tracks' writes each audio track (system audio, microphone) to its own WAV instead of a video. */
+export type ExportPreset = 'high' | 'source' | 'shorts' | 'tracks'
 
 /** How a landscape recording becomes a 9:16 Short. */
 export interface ShortsOptions {
@@ -241,6 +242,8 @@ export interface ExportJob {
   progress: number
   preset: ExportPreset | null
   outputPath: string | null
+  /** Every file the job wrote (the 'tracks' preset writes one WAV per track); outputPath is the first. */
+  outputPaths?: string[]
   error: string | null
 }
 
