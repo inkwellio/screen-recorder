@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import { buildAttempts } from '../electron/attempts'
 import { ByteQueue } from '../electron/audio-feed'
 import { parseDshowList, parseWasapiList } from '../electron/devices'
+import { pickFrameRate } from '../electron/media-info'
 import { buildConcatArgs, buildExportArgs, buildRecordArgs, buildThumbnailArgs, buildTrackExportArgs, clampThumbnailTime, formatThumbnailSeek, thumbnailSuffix, concatList, describeResolution, even } from '../electron/plan'
 
 describe('record plan', () => {
@@ -252,5 +253,19 @@ DirectShow audio devices
     assert.equal(right, -1000)
     assert.equal(queue.readStereo()[0], 1000)
     assert.deepEqual(queue.readStereo(), [0, 0])
+  })
+})
+
+describe('frame rate probing', () => {
+  it('keeps the nominal rate instead of the drifting average after concat', () => {
+    assert.equal(pickFrameRate('30/1', '3530/120'), 30)
+    assert.equal(pickFrameRate('30000/1001', '30000/1001'), 29.97)
+    assert.equal(pickFrameRate('60/1', '0/0'), 60)
+  })
+
+  it('falls back to the average when r_frame_rate is a timebase artifact', () => {
+    assert.equal(pickFrameRate('90000/1', '30/1'), 30)
+    assert.equal(pickFrameRate('0/0', '25/1'), 25)
+    assert.equal(pickFrameRate(undefined, undefined), 0)
   })
 })
