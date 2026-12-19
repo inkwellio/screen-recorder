@@ -20,6 +20,7 @@ import { dropSegments, purgeStaleSessions, removeDir, samePath, sessionsRoot } f
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
 import {
   closeWindow,
+  closeWindowAndWait,
   createBarWindow,
   createPrompterWindow,
   setPrompterVisible,
@@ -848,6 +849,13 @@ function closeCountdown(): void {
   countdownWindow = closeWindow(countdownWindow)
 }
 
+/** Linux capture cannot exclude windows, so give the compositor a moment to drop the countdown. */
+async function closeCountdownBeforeCapture(): Promise<void> {
+  const win = countdownWindow
+  countdownWindow = null
+  await closeWindowAndWait(win, process.platform === 'win32' ? 0 : 150)
+}
+
 /** Length of each A/B listening clip. */
 const DENOISE_CLIP_SECONDS = 8
 
@@ -1087,7 +1095,8 @@ function finishCountdown(): Promise<void> {
   return serializeRec(async () => {
     if (state.recording.status !== 'countdown') return
     const countdownDoneAt = Date.now()
-    closeCountdown()
+    await closeCountdownBeforeCapture()
+    if (state.recording.status !== 'countdown') return
     const named = stamp()
     const requestedDir = state.settings.saveDir
     let saveDir = requestedDir
@@ -1187,10 +1196,10 @@ async function cancelCountdown(): Promise<void> {
 }
 
 /** Stops the running segment's capture, noting when, so the cursor path can be aligned to it. */
-async function stopEncode(): Promise<void> {
+async function stopEncode(startedAt = segmentStartedAt): Promise<void> {
   if (!encode) return
   const live = encode
-  const segDurMs = segmentStartedAt ? Date.now() - segmentStartedAt : 0
+  const segDurMs = startedAt ? Date.now() - startedAt : 0
   session?.segmentStops.push(Date.now())
   await live.stop()
   const segStats = parseFfmpegStats(live.stderr)
@@ -1206,9 +1215,10 @@ function pauseRecording(): Promise<void> {
   return serializeRec(async () => {
     if (state.recording.status !== 'recording') return
     elapsedBase = currentElapsed()
+    const startedAt = segmentStartedAt
     segmentStartedAt = 0
     stopTicks()
-    await stopEncode()
+    await stopEncode(startedAt)
     stopPump()
     state.recording.status = 'paused'
     state.recording.paused = true
@@ -1246,9 +1256,10 @@ function rotateSegment(): Promise<void> {
     if (state.recording.status !== 'recording') return
     const elapsed = currentElapsed()
     elapsedBase = elapsed
+    const startedAt = segmentStartedAt
     segmentStartedAt = 0
     stopTicks()
-    await stopEncode()
+    await stopEncode(startedAt)
     stopPump()
     try {
       const prep = await startSegment()

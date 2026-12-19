@@ -559,7 +559,7 @@ describe('ffmpeg pipeline', () => {
           () => undefined,
           { startupTimeoutMs: 1, onUnexpectedExit: () => { unexpected += 1 } },
         ),
-      /录制启动超时|Nothing was written|Conversion failed|ffmpeg 退出/,
+      /录制启动超时，未收到画面帧/,
     )
     assert.equal(unexpected, 0)
   })
