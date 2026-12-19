@@ -11,7 +11,7 @@ import { followCommands, followTrack, followXAt } from '../shared/cursorPath'
 import { shortsCrop } from '../shared/types'
 import { sliceZoomTrack, zoomCommands, zoomTrack } from '../shared/zoomPath'
 import { probeMedia } from '../electron/media-info'
-import { buildDenoisePreviewArgs, buildExportArgs, buildThumbnailArgs, denoiseFilter, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
+import { buildDenoisePreviewArgs, buildExportArgs, buildThumbnailArgs, clampThumbnailTime, denoiseFilter, buildNoiseFloorArgs, buildRecordArgs, parseNoiseFloor, type EncoderKind, type RecordRequest } from '../electron/plan'
 
 const ffmpeg = resolveFfmpeg()
 const ffprobe = resolveFfprobe()
@@ -186,6 +186,32 @@ describe('ffmpeg pipeline', () => {
       assert.ok(white.every((v) => v >= 250), `${w}x${h} white came out ${white}`)
       assert.ok(black.every((v) => v <= 5), `${w}x${h} black came out ${black}`)
     }
+  })
+
+  it('saves a cover from the last frame of a 30 fps integer-second clip', async () => {
+    const master = path.join(outDir, 'cover-end-30fps.mp4')
+    const recorded = await run(withDuration(buildRecordArgs({
+      ...base(master, false),
+      video: { type: 'lavfi', spec: 'testsrc2=size=640x360:rate=30' },
+      pip: null,
+      audio: { type: 'none' },
+    }), 3))
+    assert.equal(recorded.code, 0, recorded.stderr.slice(-1500))
+    const info = await probeMedia(ffprobe, master)
+    assert.equal(info.fps, 30)
+    assert.ok(info.durationSec >= 2.99 && info.durationSec <= 3.05, `duration ${info.durationSec}`)
+    // Same path as the export page: dragging to the end asks for durationSec.
+    const at = clampThumbnailTime(info.durationSec, info.durationSec, info.fps)
+    assert.ok(at < info.durationSec, `clamped seek ${at} should stay inside ${info.durationSec}`)
+    assert.equal(at, Number(at.toFixed(3)))
+    const naive = Math.max(0, info.durationSec - 1 / info.fps)
+    assert.equal(naive.toFixed(3), '2.967', 'the old rounded stamp is the one that missed the last frame')
+    const cover = path.join(outDir, 'cover-end-30fps.png')
+    const made = await run(buildThumbnailArgs({ input: master, output: cover, time: at, width: info.width, height: info.height }))
+    assert.equal(made.code, 0, made.stderr.slice(-800))
+    assert.ok(fs.existsSync(cover) && fs.statSync(cover).size > 100, 'end-of-clip cover PNG is missing or empty')
+    const coverInfo = await probeMedia(ffprobe, cover)
+    assert.equal(`${coverInfo.width}x${coverInfo.height}`, '1280x720')
   })
 
   it('auto zoom: zooms into the clicked area and back out, keeping the output size', async () => {

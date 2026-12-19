@@ -14,7 +14,7 @@ import { createLogger, parseFfmpegStats, type AppLogger } from './logger'
 import { startExport, startGifExport, startTrackExport, type ExportHandle } from './export'
 import { handleMediaProtocol, mediaUrl, registerMediaScheme } from './media-protocol'
 import { probeCaps, probeMedia } from './media-info'
-import { buildDenoisePreviewArgs, buildNoiseFloorArgs, buildThumbnailArgs, captureRect, DEFAULT_NOISE_FLOOR_DB, denoiseFilter, even, micStreamIndex, fileTimeLabel, parseNoiseFloor, thumbnailSuffix, type CameraMode, type EncoderKind } from './plan'
+import { buildDenoisePreviewArgs, buildNoiseFloorArgs, buildThumbnailArgs, captureRect, clampThumbnailTime, DEFAULT_NOISE_FLOOR_DB, denoiseFilter, even, micStreamIndex, fileTimeLabel, parseNoiseFloor, thumbnailSuffix, type CameraMode, type EncoderKind } from './plan'
 import { runCommand } from './proc'
 import { dropSegments, purgeStaleSessions, removeDir, samePath, sessionsRoot } from './sessions'
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
@@ -1910,9 +1910,8 @@ function registerIpc(): void {
   ipcMain.handle('export:thumbnail', async (_event, time: number): Promise<ThumbnailResult> => {
     const result = state.result
     if (!result) return { error: '还没有可截取的录像' }
-    // The very last timestamp may hold no frame; stay one frame inside the recording.
-    const lastFrame = Math.max(0, result.durationSec - 1 / Math.max(1, result.fps || 30))
-    const at = Math.min(Math.max(0, Number.isFinite(time) ? time : 0), lastFrame)
+    // Stay on a real frame and floor to milliseconds so -ss cannot round past the end.
+    const at = clampThumbnailTime(time, result.durationSec, result.fps)
     try {
       ensureDir(state.settings.saveDir)
     } catch (error) {

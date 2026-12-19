@@ -527,12 +527,36 @@ export function thumbnailFilter(width: number, height: number): string {
   ].join(';')
 }
 
+/**
+ * Seek timestamps are written with millisecond precision. Floor instead of rounding so a
+ * time like 2.9666… (the last frame of a 3 s / 30 fps clip) cannot become 2.967 and land
+ * past the last frame. FFmpeg then exits 0 without writing a PNG.
+ */
+export function formatThumbnailSeek(time: number): string {
+  const seconds = Number.isFinite(time) ? Math.max(0, time) : 0
+  // The epsilon absorbs binary rounding such as 1.001 * 1000 === 1000.999999.
+  return (Math.floor(seconds * 1000 + 1e-6) / 1000).toFixed(3)
+}
+
+/**
+ * Clamp a cover-image request onto a real frame. The container duration is usually one
+ * frame past the last timestamp, so requests at or beyond the end stay one frame inside.
+ * The result is floored to milliseconds to match `formatThumbnailSeek`.
+ */
+export function clampThumbnailTime(time: number, durationSec: number, fps: number): number {
+  const duration = Number.isFinite(durationSec) ? Math.max(0, durationSec) : 0
+  const rate = Number.isFinite(fps) && fps > 0 ? fps : 30
+  const requested = Number.isFinite(time) ? Math.max(0, time) : 0
+  const lastFrame = Math.max(0, duration - 1 / Math.max(1, rate))
+  return Number(formatThumbnailSeek(Math.min(requested, lastFrame)))
+}
+
 /** One frame of the master at `time` (seconds) as a 1280×720 PNG. */
 export function buildThumbnailArgs(options: { input: string; output: string; time: number; width: number; height: number }): string[] {
   return [
     '-hide_banner', '-y', '-loglevel', 'error',
     // Input seeking is frame-accurate when transcoding: it decodes from the previous keyframe.
-    '-ss', Math.max(0, options.time).toFixed(3), '-i', options.input,
+    '-ss', formatThumbnailSeek(options.time), '-i', options.input,
     '-map', '0:v:0', '-frames:v', '1', '-vf', thumbnailFilter(options.width, options.height),
     '-update', '1', '-c:v', 'png', options.output,
   ]
