@@ -20,6 +20,7 @@ import { dropSegments, purgeStaleSessions, removeDir, samePath, sessionsRoot } f
 import { debouncedSaver, ensureDir, loadPersisted, savePersisted, SETTINGS_VERSION } from './store'
 import {
   closeWindow,
+  closeWindowAndWait,
   createBarWindow,
   createPrompterWindow,
   setPrompterVisible,
@@ -848,6 +849,13 @@ function closeCountdown(): void {
   countdownWindow = closeWindow(countdownWindow)
 }
 
+/** Linux capture cannot exclude windows, so give the compositor a moment to drop the countdown. */
+async function closeCountdownBeforeCapture(): Promise<void> {
+  const win = countdownWindow
+  countdownWindow = null
+  await closeWindowAndWait(win, process.platform === 'win32' ? 0 : 150)
+}
+
 /** Length of each A/B listening clip. */
 const DENOISE_CLIP_SECONDS = 8
 
@@ -1087,7 +1095,8 @@ function finishCountdown(): Promise<void> {
   return serializeRec(async () => {
     if (state.recording.status !== 'countdown') return
     const countdownDoneAt = Date.now()
-    closeCountdown()
+    await closeCountdownBeforeCapture()
+    if (state.recording.status !== 'countdown') return
     const named = stamp()
     const requestedDir = state.settings.saveDir
     let saveDir = requestedDir

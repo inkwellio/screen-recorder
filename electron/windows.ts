@@ -158,3 +158,20 @@ export function closeWindow(win: BrowserWindow | null): null {
   if (win && !win.isDestroyed()) win.close()
   return null
 }
+
+/**
+ * Closes the window and resolves once it is gone and the compositor has had `settleMs` to
+ * repaint, so a capture started afterwards does not pick up its last frame.
+ */
+export async function closeWindowAndWait(win: BrowserWindow | null, settleMs: number): Promise<null> {
+  if (!win || win.isDestroyed()) return null
+  const closed = new Promise<void>((resolve) => {
+    win.once('closed', () => resolve())
+    setTimeout(resolve, 1000)
+  })
+  win.hide()
+  win.close()
+  await closed
+  if (settleMs > 0) await new Promise((resolve) => setTimeout(resolve, settleMs))
+  return null
+}
