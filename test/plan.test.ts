@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { buildAttempts } from '../electron/attempts'
 import { ByteQueue } from '../electron/audio-feed'
 import { parseDshowList, parseWasapiList } from '../electron/devices'
-import { buildConcatArgs, buildExportArgs, buildRecordArgs, buildThumbnailArgs, buildTrackExportArgs, thumbnailSuffix, concatList, describeResolution, even } from '../electron/plan'
+import { buildConcatArgs, buildExportArgs, buildRecordArgs, buildThumbnailArgs, buildTrackExportArgs, clampThumbnailTime, formatThumbnailSeek, thumbnailSuffix, concatList, describeResolution, even } from '../electron/plan'
 
 describe('record plan', () => {
   it('builds a Windows ddagrab capture with two audio tracks and a circular camera', () => {
@@ -107,13 +107,41 @@ describe('record plan', () => {
 
   it('grabs one full-range frame as a 1280×720 PNG, letterboxing only non-16:9 masters', () => {
     const wide = buildThumbnailArgs({ input: 'in.mp4', output: 'c.png', time: 83.4567, width: 2560, height: 1440 }).join(' ')
-    assert.match(wide, /-ss 83\.457 -i in\.mp4 -map 0:v:0 -frames:v 1 -vf scale=1280:720:in_range=full:in_color_matrix=bt709:\S+,format=rgb24 .*-c:v png c\.png$/)
+    assert.match(wide, /-ss 83\.456 -i in\.mp4 -map 0:v:0 -frames:v 1 -vf scale=1280:720:in_range=full:in_color_matrix=bt709:\S+,format=rgb24 .*-c:v png c\.png$/)
     assert.ok(!wide.includes('overlay'))
     const square = buildThumbnailArgs({ input: 'in.mp4', output: 'c.png', time: -1, width: 1440, height: 1080 }).join(' ')
     assert.match(square, /-ss 0\.000 /)
     assert.match(square, /force_original_aspect_ratio=decrease.*overlay=\(W-w\)\/2:\(H-h\)\/2/)
     assert.equal(thumbnailSuffix(83.9), '-封面-01-23')
     assert.equal(thumbnailSuffix(3723), '-封面-1-02-03')
+  })
+
+  it('clamps cover seeks to the last frame and floors milliseconds so -ss cannot pass the end', () => {
+    const cases: Array<{ duration: number; fps: number; request: number; expect: number }> = [
+      { duration: 3, fps: 30, request: 3, expect: 2.966 },
+      { duration: 3, fps: 30, request: 2.966666666666667, expect: 2.966 },
+      { duration: 3, fps: 60, request: 3, expect: 2.983 },
+      { duration: 3.003, fps: 29.97, request: 3.003, expect: 2.969 },
+      { duration: 3, fps: 24, request: 3, expect: 2.958 },
+      { duration: 0.4, fps: 30, request: 0.4, expect: 0.366 },
+      { duration: 0.067, fps: 30, request: 1, expect: 0.033 },
+      { duration: 3, fps: 30, request: 0, expect: 0 },
+      { duration: 3, fps: 30, request: 1.2349, expect: 1.234 },
+    ]
+    for (const item of cases) {
+      const at = clampThumbnailTime(item.request, item.duration, item.fps)
+      assert.equal(at, item.expect, `${item.duration}s @ ${item.fps} fps request ${item.request}`)
+      const lastFrame = Math.max(0, item.duration - 1 / item.fps)
+      assert.ok(at <= lastFrame + 1e-9, `seek ${at} passed last frame ${lastFrame}`)
+      const args = buildThumbnailArgs({ input: 'in.mp4', output: 'c.png', time: at, width: 1280, height: 720 })
+      assert.equal(args[args.indexOf('-ss') + 1], item.expect.toFixed(3))
+    }
+    // Rounding would have produced these past-the-end stamps; flooring must not.
+    assert.equal(formatThumbnailSeek(2.966666666666667), '2.966')
+    assert.equal(formatThumbnailSeek(2.969667), '2.969')
+    assert.equal(formatThumbnailSeek(0.3666666666666667), '0.366')
+    assert.equal(formatThumbnailSeek(-1), '0.000')
+    assert.equal(clampThumbnailTime(Number.NaN, 3, 30), 0)
   })
 
   it('orders Windows capture attempts with ddagrab before gdigrab', () => {
