@@ -1196,10 +1196,10 @@ async function cancelCountdown(): Promise<void> {
 }
 
 /** Stops the running segment's capture, noting when, so the cursor path can be aligned to it. */
-async function stopEncode(): Promise<void> {
+async function stopEncode(startedAt = segmentStartedAt): Promise<void> {
   if (!encode) return
   const live = encode
-  const segDurMs = segmentStartedAt ? Date.now() - segmentStartedAt : 0
+  const segDurMs = startedAt ? Date.now() - startedAt : 0
   session?.segmentStops.push(Date.now())
   await live.stop()
   const segStats = parseFfmpegStats(live.stderr)
@@ -1215,9 +1215,10 @@ function pauseRecording(): Promise<void> {
   return serializeRec(async () => {
     if (state.recording.status !== 'recording') return
     elapsedBase = currentElapsed()
+    const startedAt = segmentStartedAt
     segmentStartedAt = 0
     stopTicks()
-    await stopEncode()
+    await stopEncode(startedAt)
     stopPump()
     state.recording.status = 'paused'
     state.recording.paused = true
@@ -1255,9 +1256,10 @@ function rotateSegment(): Promise<void> {
     if (state.recording.status !== 'recording') return
     const elapsed = currentElapsed()
     elapsedBase = elapsed
+    const startedAt = segmentStartedAt
     segmentStartedAt = 0
     stopTicks()
-    await stopEncode()
+    await stopEncode(startedAt)
     stopPump()
     try {
       const prep = await startSegment()
