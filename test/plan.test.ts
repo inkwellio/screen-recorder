@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { buildAttempts } from '../electron/attempts'
 import { ByteQueue } from '../electron/audio-feed'
+import { createXinputParser } from '../electron/cursor-track'
 import { parseDshowList, parseWasapiList } from '../electron/devices'
 import { pickFrameRate } from '../electron/media-info'
 import { buildConcatArgs, buildExportArgs, buildRecordArgs, buildThumbnailArgs, buildTrackExportArgs, clampThumbnailTime, formatThumbnailSeek, thumbnailSuffix, concatList, describeResolution, even } from '../electron/plan'
@@ -267,5 +268,25 @@ describe('frame rate probing', () => {
     assert.equal(pickFrameRate('90000/1', '30/1'), 30)
     assert.equal(pickFrameRate('0/0', '25/1'), 25)
     assert.equal(pickFrameRate(undefined, undefined), 0)
+  })
+})
+
+describe('xinput click parsing', () => {
+  it('turns raw left/right presses into helper-style down/up events and skips wheel and middle', () => {
+    const clicks: string[] = []
+    const feed = createXinputParser((type, button) => clicks.push(`${type}:${button}`))
+    const block = (type: number, name: string, detail: number) => [
+      `EVENT type ${type} (${name})`, '    device: 2 (4)', '    time:   1616203', `    detail: ${detail}`, '    flags: ', '    valuators:', '',
+    ]
+    for (const line of [
+      ...block(17, 'RawMotion', 0),
+      ...block(15, 'RawButtonPress', 1),
+      ...block(16, 'RawButtonRelease', 1),
+      ...block(15, 'RawButtonPress', 4),
+      ...block(15, 'RawButtonPress', 2),
+      ...block(15, 'RawButtonPress', 3),
+      ...block(16, 'RawButtonRelease', 3),
+    ]) feed(line)
+    assert.deepEqual(clicks, ['down:1', 'up:1', 'down:2', 'up:2'])
   })
 })
