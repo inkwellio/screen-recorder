@@ -40,8 +40,14 @@ export function RegionScreen() {
   }
   const display = displayAt(rect, init.displays)
   const scale = display?.scaleFactor ?? 1
-  const pw = Math.max(2, Math.round(rect.width * scale))
-  const ph = Math.max(2, Math.round(rect.height * scale))
+  // Same rounding as captureRect in the main process: physical edges, then the size down to even.
+  const physical = (from: number, length: number, origin: number) => {
+    const size = Math.round((from + length - origin) * scale) - Math.round((from - origin) * scale)
+    const v = Math.max(2, size)
+    return v - (v % 2)
+  }
+  const pw = physical(rect.x, rect.width, display?.bounds.x ?? 0)
+  const ph = physical(rect.y, rect.height, display?.bounds.y ?? 0)
   const aspect = Math.abs(rect.width / rect.height - 16 / 9) < 0.035 ? '16:9' : '自由'
   const tool = toolbarPoint(display, init)
 

@@ -31,6 +31,22 @@ interface ProbeStream {
   color_primaries?: string
 }
 
+function parseRate(rate: string | undefined): number {
+  if (!rate) return 0
+  const [num, den] = rate.split('/').map(Number)
+  const value = rate.includes('/') ? num / den : num
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
+// avg_frame_rate drifts below the nominal rate after concat (30 fps reads as ~29.4),
+// so trust r_frame_rate unless it is clearly a timebase artifact.
+export function pickFrameRate(rFrameRate: string | undefined, avgFrameRate: string | undefined): number {
+  const r = parseRate(rFrameRate)
+  const avg = parseRate(avgFrameRate)
+  const usable = r > 0 && r <= 240 && (!avg || r <= avg * 1.5) ? r : avg || r
+  return Math.round(usable * 1000) / 1000
+}
+
 export async function probeMedia(ffprobe: string, file: string): Promise<MediaInfo> {
   const result = await runCommand(ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], 20000)
   if (result.code !== 0) {
@@ -39,12 +55,7 @@ export async function probeMedia(ffprobe: string, file: string): Promise<MediaIn
   const parsed = JSON.parse(result.stdout) as { streams?: ProbeStream[]; format?: { duration?: string } }
   const video = (parsed.streams ?? []).find((stream) => stream.codec_type === 'video')
   const audioStreams = (parsed.streams ?? []).filter((stream) => stream.codec_type === 'audio').length
-  const rate = video?.avg_frame_rate && video.avg_frame_rate !== '0/0' ? video.avg_frame_rate : video?.r_frame_rate
-  let fps = 0
-  if (rate && rate.includes('/')) {
-    const [num, den] = rate.split('/').map(Number)
-    if (den) fps = Math.round(num / den)
-  }
+  const fps = pickFrameRate(video?.r_frame_rate, video?.avg_frame_rate)
   const duration = Number(parsed.format?.duration ?? 0)
   const sizeBytes = fs.existsSync(file) ? fs.statSync(file).size : 0
   return {
