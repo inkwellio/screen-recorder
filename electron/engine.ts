@@ -82,7 +82,8 @@ export class LiveEncode {
       }
       if (outcome.kind === 'timeout') {
         await this.stop()
-        throw new Error(compactError(this.stderr) || '录制启动超时，未收到画面帧')
+        const detail = compactError(this.stderr)
+        throw new Error(detail ? `录制启动超时，未收到画面帧\n${detail}` : '录制启动超时，未收到画面帧')
       }
     } finally {
       if (timer) clearTimeout(timer)
