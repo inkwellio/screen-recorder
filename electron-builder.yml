@@ -59,15 +59,11 @@ mac:
     - "!**/node_modules/ffprobe-static/bin/win32/**"
     - "!**/node_modules/ffmpeg-static/ffmpeg.exe"
     - "!**/*.exe"
+  # Do not pin arch here: electron-builder treats target.arch as authoritative and
+  # ignores CLI --arm64 / --x64, which made each macOS CI job build both architectures.
   target:
-    - target: dmg
-      arch:
-        - arm64
-        - x64
-    - target: zip
-      arch:
-        - arm64
-        - x64
+    - dmg
+    - zip
   icon: build/icon.png
   category: public.app-category.video
   artifactName: LightRec-${version}-${arch}.${ext}
