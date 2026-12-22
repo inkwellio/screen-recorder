@@ -24,11 +24,11 @@
     "test": "tsx --test test/**/*.test.ts",
     "icons": "node scripts/gen-icon.mjs",
     "audio-helper": "x86_64-w64-mingw32-g++ -std=c++17 -O2 -o native/audio/lightrec-audio.exe native/audio/lightrec-audio.cpp -lole32 -luuid -lpropsys -static-libgcc -static-libstdc++",
-    "dist": "npm run build && electron-builder --win --x64",
-    "dist:dir": "npm run build && electron-builder --win --x64 --dir",
-    "dist:win": "npm run build && electron-builder --win --x64",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:linux": "npm run build && electron-builder --linux --x64",
+    "dist": "npm run build && electron-builder --win --x64 --publish never",
+    "dist:dir": "npm run build && electron-builder --win --x64 --dir --publish never",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --x64 --publish never",
     "installer-art": "node scripts/gen-installer-art.cjs"
   },
   "dependencies": {
