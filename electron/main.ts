@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, screen, shell } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, screen, shell, systemPreferences } from 'electron'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -7,7 +7,7 @@ import { backendLabel, buildAttempts, H264_HW_MAX, preferBackend } from './attem
 import { startAudioPump, type PumpHandle } from './audio-feed'
 import { resolveAudioHelper, resolveFfmpeg, resolveFfprobe } from './binaries'
 import { startCursorTracker } from './cursor-track'
-import { isLoopbackName, listDevices, pickCameraMode, probeCameraModes, type DeviceCatalog } from './devices'
+import { avfoundationScreenId, explainMacCaptureFailure, isLoopbackName, listDevices, pickCameraMode, probeCameraModes, type DeviceCatalog } from './devices'
 import { compactError, LiveEncode, remuxPreview } from './engine'
 import { classifyDiskSpace, DISK_CHECK_INTERVAL_MS, DISK_CRITICAL_BYTES, formatDiskSize, freeDiskBytes, freeDiskBytesAsync } from './disk'
 import { createLogger, parseFfmpegStats, type AppLogger } from './logger'
@@ -65,7 +65,7 @@ let ffmpegBin = ''
 let ffprobeBin = ''
 let helperPath: string | null = null
 let caps: AttemptInput['caps'] = {
-  nvenc: false, qsv: false, amf: false, ddagrab: false, gdigrab: false, x11grab: false,
+  nvenc: false, qsv: false, amf: false, ddagrab: false, gdigrab: false, x11grab: false, avfoundation: false, videotoolbox: false,
 }
 /** What the ffmpeg build contains; `caps` narrows this to what actually works once detection ran. */
 let compiledCaps: AttemptInput['caps'] = caps
@@ -74,7 +74,7 @@ let machineTask: Promise<MachineProfile | null> | null = null
 let ready: Promise<void> = Promise.resolve()
 /** Delay after the main window appears before background work that competes for the CPU. */
 const IDLE_DELAY_MS = 2000
-let catalog: DeviceCatalog = { system: [], mic: [], camera: [], dshowAudio: [] }
+let catalog: DeviceCatalog = { system: [], mic: [], camera: [], dshowAudio: [], screens: [] }
 let state: AppState
 let storeFile = ''
 let logDir = ''
@@ -441,8 +441,12 @@ function looseMatch(candidate: string, friendly: string): boolean {
   return left.includes(right.trim()) || right.includes(left.trim())
 }
 
-function deviceAudio(kind: 'system' | 'mic', volume: number): { kind: 'dshow' | 'pulse'; device: string; volume: number } | null {
+function deviceAudio(kind: 'system' | 'mic', volume: number): { kind: 'dshow' | 'pulse' | 'avfoundation'; device: string; volume: number } | null {
   const id = kind === 'system' ? state.settings.systemDeviceId : state.settings.micDeviceId
+  if (process.platform === 'darwin') {
+    if (!id) return null
+    return { kind: 'avfoundation', device: id, volume }
+  }
   if (process.platform !== 'win32') {
     if (!id) return null
     return { kind: 'pulse', device: id, volume }
@@ -523,10 +527,20 @@ async function prepareAudio(): Promise<AudioRequest> {
     session.micVolume = state.draft.micVolume
   }
   if (!system && !mic) {
-    if (wantSystem || wantMic) state.warning = '没有可用的音频设备，本次只录制画面'
+    if (wantSystem || wantMic) {
+      state.warning = process.platform === 'darwin' && wantSystem && !catalog.system.length
+        ? 'macOS 不能直接采集系统声音。请安装 BlackHole 等虚拟声卡，并在设置里把它选为系统声音输入。本次只录制画面'
+        : '没有可用的音频设备，本次只录制画面'
+    }
     return { type: 'none' }
   }
-  if ((wantSystem && !system) || (wantMic && !mic)) state.warning = '有一路音频不可用，已录制能打开的那一路'
+  if (wantSystem && !system) {
+    state.warning = process.platform === 'darwin'
+      ? 'macOS 不能直接采集系统声音。请安装 BlackHole 等虚拟声卡，并在设置里把它选为系统声音输入。已录制能打开的那一路'
+      : '有一路音频不可用，已录制能打开的那一路'
+  } else if (wantMic && !mic) {
+    state.warning = '有一路音频不可用，已录制能打开的那一路'
+  }
   return { type: 'devices', system, mic }
 }
 
@@ -540,7 +554,51 @@ function pipFor(width: number, height: number): AttemptInput['pip'] {
   const shape = state.draft.pipShape
   const position = state.draft.pipPosition
   if (process.platform === 'win32') return { type: 'dshow', device: id, shape, position, sizePx, marginPx }
+  if (process.platform === 'darwin') return { type: 'avfoundation', device: id, shape, position, sizePx, marginPx }
   if (id.startsWith('/dev/video')) return { type: 'v4l2', device: id, shape, position, sizePx, marginPx }
+  return null
+}
+
+function cameraInputType(): 'dshow' | 'v4l2' | 'avfoundation' {
+  if (process.platform === 'win32') return 'dshow'
+  if (process.platform === 'darwin') return 'avfoundation'
+  return 'v4l2'
+}
+
+async function macPermissionError(): Promise<string | null> {
+  if (process.platform !== 'darwin') return null
+  const screenStatus = systemPreferences.getMediaAccessStatus('screen')
+  if (screenStatus === 'denied' || screenStatus === 'restricted') {
+    return '没有屏幕录制权限。请打开「系统设置 → 隐私与安全性 → 屏幕录制」，允许 LightRec，然后完全退出并重新打开应用。'
+  }
+  if (screenStatus === 'not-determined') {
+    try {
+      await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 16, height: 16 } })
+    } catch {
+      /* the OS prompt is enough; recording will fail later with a clearer error if still denied */
+    }
+  }
+  const wantsCamera = state.draft.cameraEnabled || state.draft.cameraOnly
+  if (wantsCamera) {
+    let camera = systemPreferences.getMediaAccessStatus('camera')
+    if (camera === 'not-determined') {
+      await systemPreferences.askForMediaAccess('camera')
+      camera = systemPreferences.getMediaAccessStatus('camera')
+    }
+    if (camera === 'denied' || camera === 'restricted') {
+      return '没有摄像头权限。请打开「系统设置 → 隐私与安全性 → 摄像头」，允许 LightRec 后重试。'
+    }
+  }
+  if (state.draft.micEnabled) {
+    let mic = systemPreferences.getMediaAccessStatus('microphone')
+    if (mic === 'not-determined') {
+      await systemPreferences.askForMediaAccess('microphone')
+      mic = systemPreferences.getMediaAccessStatus('microphone')
+    }
+    if (mic === 'denied' || mic === 'restricted') {
+      return '没有麦克风权限。请打开「系统设置 → 隐私与安全性 → 麦克风」，允许 LightRec 后重试。'
+    }
+  }
   return null
 }
 
@@ -584,7 +642,7 @@ async function startSegment(): Promise<SegmentPrepTiming> {
   const { fps, chroma444, cameraMaxPixels } = session!.quality
   let pip: AttemptInput['pip'] = cameraOnly
     ? {
-        type: process.platform === 'win32' ? 'dshow' : 'v4l2',
+        type: cameraInputType(),
         device: state.settings.cameraDeviceId,
         shape: state.draft.pipShape,
         position: state.draft.pipPosition,
@@ -614,7 +672,7 @@ async function startSegment(): Promise<SegmentPrepTiming> {
     relativeY: geo?.relativeY ?? 0,
     width,
     height,
-    outputIndex: geo?.outputIndex ?? 0,
+    outputIndex: process.platform === 'darwin' ? Number(avfoundationScreenId(catalog.screens, geo?.outputIndex ?? 0)) || 0 : geo?.outputIndex ?? 0,
     windowTitle: state.draft.windowTitle ?? '',
     display: process.env.DISPLAY || ':0',
     drawMouse: true,
@@ -685,6 +743,10 @@ async function startSegment(): Promise<SegmentPrepTiming> {
       if (process.platform === 'win32' && attempt.backend.startsWith('gdigrab') && !captureExclusion) {
         notes.push('正在使用 GDI 采集。录制条可能被拍进画面；ddagrab（Desktop Duplication）才会排除已设置内容保护的窗口。')
       }
+      if (process.platform === 'darwin' && !cameraOnly) {
+        notes.push('macOS 的 avfoundation 采集不能排除窗口，录制条和提词器可能出现在画面里。')
+        if (state.draft.mode === 'window') notes.push('macOS 暂不支持按窗口捕获，本次改为录制所选显示器。')
+      }
       if (display?.hdr && !cameraOnly) notes.push(HDR_NOTE)
       addWarnings(notes)
       segmentStartedAt = Date.now()
@@ -717,7 +779,8 @@ async function startSegment(): Promise<SegmentPrepTiming> {
     }
   }
   stopPump()
-  throw lastError ?? new Error('录制启动失败')
+  const raw = lastError?.message ?? '录制启动失败'
+  throw new Error(explainMacCaptureFailure(raw) ?? raw)
 }
 
 function currentElapsed(): number {
@@ -869,7 +932,7 @@ function closeCountdown(): void {
   countdownWindow = closeWindow(countdownWindow)
 }
 
-/** Linux capture cannot exclude windows, so give the compositor a moment to drop the countdown. */
+/** Linux and macOS capture cannot exclude windows, so give the compositor a moment to drop the countdown. */
 async function closeCountdownBeforeCapture(): Promise<void> {
   const win = countdownWindow
   countdownWindow = null
@@ -998,6 +1061,12 @@ function showCursor(): void {
     },
     // Keep physical pixels: the overlay converts for itself, the path needs screen pixels.
     toDip: (x, y) => ({ x, y }),
+    locate: process.platform === 'darwin'
+      ? () => {
+        const dip = screen.getCursorScreenPoint()
+        return typeof screen.dipToScreenPoint === 'function' ? screen.dipToScreenPoint(dip) : dip
+      }
+      : undefined,
   })
 }
 
@@ -1061,6 +1130,12 @@ async function beginRecording(): Promise<void> {
   }
   if (state.draft.cameraOnly && !state.settings.cameraDeviceId) {
     state.error = '没有可用的摄像头'
+    broadcast()
+    return
+  }
+  const permissionError = await macPermissionError()
+  if (permissionError) {
+    state.error = permissionError
     broadcast()
     return
   }
@@ -2045,6 +2120,18 @@ async function loadCapabilities(): Promise<void> {
   try {
     const capStart = Date.now()
     caps = await probeCaps(ffmpegBin)
+    if (caps.videotoolbox) {
+      try {
+        const probe = await runCommand(
+          ffmpegBin,
+          ['-hide_banner', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-frames:v', '4', '-c:v', 'h264_videotoolbox', '-f', 'null', '-'],
+          15000,
+        )
+        caps = { ...caps, videotoolbox: probe.code === 0 }
+      } catch {
+        caps = { ...caps, videotoolbox: false }
+      }
+    }
     probeCapsMs = Date.now() - capStart
     compiledCaps = { ...caps }
     log(`ffmpeg=${ffmpegBin} caps=${JSON.stringify(caps)} helper=${helperPath ?? 'none'}`)
@@ -2113,7 +2200,7 @@ async function boot(): Promise<void> {
   const electronReadyMs = bootStart - processStartAt
   ffmpegBin = resolveFfmpeg()
   ffprobeBin = resolveFfprobe()
-  helperPath = resolveAudioHelper(process.resourcesPath, app.getAppPath())
+  helperPath = process.platform === 'win32' ? resolveAudioHelper(process.resourcesPath, app.getAppPath()) : null
   const resolveBinariesMs = Date.now() - bootStart
   storeFile = path.join(app.getPath('userData'), 'settings.json')
   logDir = path.join(app.getPath('userData'), 'logs')

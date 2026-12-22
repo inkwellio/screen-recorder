@@ -135,12 +135,12 @@ export function SettingsScreen({ state }: { state: AppState }) {
                 <span className="icon-blob"><IconAudio /></span>
                 <span>
                   音频设备
-                  <small>指定系统回环输出与麦克风输入源</small>
+                  <small>{state.platform === 'darwin' ? 'macOS 系统声音需选择 BlackHole 等虚拟声卡' : '指定系统回环输出与麦克风输入源'}</small>
                 </span>
               </div>
             </div>
             <DeviceSelect
-              label="系统声音（输出设备）"
+              label={state.platform === 'darwin' ? '系统声音（虚拟声卡输入）' : '系统声音（输出设备）'}
               value={state.settings.systemDeviceId}
               devices={systemDevices}
               loading={state.devicesLoading}

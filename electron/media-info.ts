@@ -90,6 +90,8 @@ export async function probeCaps(ffmpeg: string): Promise<CaptureCaps> {
     ddagrab: /\bddagrab\b/.test(fil),
     gdigrab: /\bgdigrab\b/.test(dev),
     x11grab: /\bx11grab\b/.test(dev),
+    avfoundation: /\bavfoundation\b/.test(dev),
+    videotoolbox: /\bh264_videotoolbox\b/.test(enc),
     hevc_nvenc: /\bhevc_nvenc\b/.test(enc),
     hevc_qsv: /\bhevc_qsv\b/.test(enc),
     hevc_amf: /\bhevc_amf\b/.test(enc),

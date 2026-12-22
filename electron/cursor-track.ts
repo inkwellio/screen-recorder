@@ -7,6 +7,8 @@ export function startCursorTracker(options: {
   helperPath: string | null
   emit: (event: CursorEvent) => void
   toDip: (x: number, y: number) => { x: number; y: number }
+  /** Optional pointer locator; macOS uses Electron's cursor position instead of xdotool. */
+  locate?: () => { x: number; y: number } | null
 }): { stop: () => void } {
   if (options.platform === 'win32' && options.helperPath) {
     const child: ChildProcess = spawn(options.helperPath, ['mouse'], {
@@ -43,15 +45,20 @@ export function startCursorTracker(options: {
   let stopped = false
   let last = ''
   let clickQueue = Promise.resolve()
-  const clicks = startXinputClicks((type, button) => {
-    // The 32 ms poll can lag a fast move-then-click, so read the position the click happened at.
-    clickQueue = clickQueue.then(async () => {
-      const pos = await mouseLocation()
-      if (!stopped && pos) options.emit({ x: pos.x, y: pos.y, type, button })
+  const locate = options.locate
+    ? async () => options.locate?.() ?? null
+    : mouseLocation
+  const clicks = options.platform === 'linux'
+    ? startXinputClicks((type, button) => {
+      // The 32 ms poll can lag a fast move-then-click, so read the position the click happened at.
+      clickQueue = clickQueue.then(async () => {
+        const pos = await locate()
+        if (!stopped && pos) options.emit({ x: pos.x, y: pos.y, type, button })
+      })
     })
-  })
+    : { stop: () => undefined }
   const timer = setInterval(() => {
-    void mouseLocation().then((pos) => {
+    void locate().then((pos) => {
       if (stopped || !pos) return
       const key = `${pos.x},${pos.y}`
       if (key === last) return

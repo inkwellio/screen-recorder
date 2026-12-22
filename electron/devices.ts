@@ -3,11 +3,25 @@ import type { DeviceInfo } from '../shared/types'
 import type { CameraMode } from './plan'
 import { runCommand } from './proc'
 
+export interface AvfoundationDevice {
+  index: number
+  name: string
+}
+
+export interface AvfoundationScreen {
+  /** avfoundation video device index, used as the ffmpeg `-i` specifier. */
+  id: string
+  name: string
+  /** Number parsed from "Capture screen N". */
+  screenIndex: number
+}
+
 export interface DeviceCatalog {
   system: DeviceInfo[]
   mic: DeviceInfo[]
   camera: DeviceInfo[]
   dshowAudio: string[]
+  screens: AvfoundationScreen[]
 }
 
 export function parseDshowList(text: string): { video: string[]; audio: string[] } {
@@ -78,9 +92,96 @@ export function isLoopbackName(name: string): boolean {
   return /stereo mix|loopback|what u hear|wave out|virtual-audio-capturer|混音|立体声混音/i.test(name)
 }
 
+/** Virtual sound cards that can loop system playback back in as an input on macOS. */
+export function isMacLoopbackName(name: string): boolean {
+  return /blackhole|soundflower|loopback|ishowu|background music|vb-?cable|black hole| existential audio/i.test(name)
+}
+
+export function isMacScreenName(name: string): boolean {
+  return /^Capture screen \d+$/i.test(name.trim())
+}
+
+/**
+ * Parses `ffmpeg -f avfoundation -list_devices true -i ""` output:
+ *   [AVFoundation indev @ 0x…] AVFoundation video devices:
+ *   [AVFoundation indev @ 0x…] [0] FaceTime HD Camera
+ *   [AVFoundation indev @ 0x…] [1] Capture screen 0
+ *   [AVFoundation indev @ 0x…] AVFoundation audio devices:
+ *   [AVFoundation indev @ 0x…] [0] MacBook Pro Microphone
+ */
+export function parseAvfoundationList(text: string): { video: AvfoundationDevice[]; audio: AvfoundationDevice[] } {
+  const video: AvfoundationDevice[] = []
+  const audio: AvfoundationDevice[] = []
+  let section: 'video' | 'audio' | null = null
+  for (const line of text.split(/\r?\n/)) {
+    if (/AVFoundation video devices/i.test(line)) {
+      section = 'video'
+      continue
+    }
+    if (/AVFoundation audio devices/i.test(line)) {
+      section = 'audio'
+      continue
+    }
+    const match = line.match(/\[(\d+)\]\s+(.+?)\s*$/)
+    if (!match || !section) continue
+    const item = { index: Number(match[1]), name: match[2].trim() }
+    if (!item.name) continue
+    if (section === 'video') video.push(item)
+    else audio.push(item)
+  }
+  return { video, audio }
+}
+
+export function catalogFromAvfoundation(parsed: { video: AvfoundationDevice[]; audio: AvfoundationDevice[] }): Pick<DeviceCatalog, 'system' | 'mic' | 'camera' | 'screens'> {
+  const screens: AvfoundationScreen[] = []
+  const camera: DeviceInfo[] = []
+  for (const device of parsed.video) {
+    if (isMacScreenName(device.name)) {
+      const screenIndex = Number(/(\d+)\s*$/.exec(device.name)?.[1] ?? screens.length)
+      screens.push({ id: String(device.index), name: device.name, screenIndex })
+    } else {
+      camera.push({ id: String(device.index), name: device.name, kind: 'camera' })
+    }
+  }
+  const system: DeviceInfo[] = []
+  const mic: DeviceInfo[] = []
+  for (const device of parsed.audio) {
+    const info: DeviceInfo = { id: String(device.index), name: device.name, kind: isMacLoopbackName(device.name) ? 'system' : 'mic' }
+    if (info.kind === 'system') system.push(info)
+    else mic.push(info)
+  }
+  return { system, mic, camera, screens }
+}
+
+/** Maps an Electron display order index onto an avfoundation "Capture screen N" device. */
+export function avfoundationScreenId(screens: AvfoundationScreen[], outputIndex: number): string {
+  const named = screens.find((screen) => screen.screenIndex === outputIndex)
+  if (named) return named.id
+  return screens[outputIndex]?.id ?? screens[0]?.id ?? String(Math.max(0, outputIndex))
+}
+
+/** Turns a denied-permission or missing-device ffmpeg error into a user-facing macOS hint. */
+export function explainMacCaptureFailure(text: string): string | null {
+  if (/not authorized|permission|TCC|denied by system|Cannot Record|screen recording|Failed to create AVCaptureDeviceInput|Could not lock device/i.test(text)) {
+    if (/audio|microphone|mic/i.test(text) && !/screen|video/i.test(text)) {
+      return '没有麦克风权限。请打开「系统设置 → 隐私与安全性 → 麦克风」，允许 LightRec 后重试。'
+    }
+    if (/camera|video device/i.test(text) && !/screen/i.test(text)) {
+      return '没有摄像头权限。请打开「系统设置 → 隐私与安全性 → 摄像头」，允许 LightRec 后重试。'
+    }
+    return '没有屏幕录制权限。请打开「系统设置 → 隐私与安全性 → 屏幕录制」，允许 LightRec，然后完全退出并重新打开应用。'
+  }
+  return null
+}
+
 async function listDshow(ffmpeg: string): Promise<{ video: string[]; audio: string[] }> {
   const result = await runCommand(ffmpeg, ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'], 15000)
   return parseDshowList(`${result.stdout}\n${result.stderr}`)
+}
+
+async function listAvfoundation(ffmpeg: string): Promise<{ video: AvfoundationDevice[]; audio: AvfoundationDevice[] }> {
+  const result = await runCommand(ffmpeg, ['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''], 15000)
+  return parseAvfoundationList(`${result.stdout}\n${result.stderr}`)
 }
 
 async function listWasapi(helper: string): Promise<{ system: DeviceInfo[]; mic: DeviceInfo[] }> {
@@ -102,7 +203,7 @@ export async function listDevices(options: {
   ffmpeg: string
   helperPath: string | null
 }): Promise<DeviceCatalog> {
-  const catalog: DeviceCatalog = { system: [], mic: [], camera: [], dshowAudio: [] }
+  const catalog: DeviceCatalog = { system: [], mic: [], camera: [], dshowAudio: [], screens: [] }
   if (options.platform === 'win32') {
     if (options.helperPath) {
       try {
@@ -125,6 +226,19 @@ export async function listDevices(options: {
       }
     } catch {
       /* no dshow */
+    }
+    return catalog
+  }
+
+  if (options.platform === 'darwin') {
+    try {
+      const parsed = catalogFromAvfoundation(await listAvfoundation(options.ffmpeg))
+      catalog.system = parsed.system
+      catalog.mic = parsed.mic
+      catalog.camera = parsed.camera
+      catalog.screens = parsed.screens
+    } catch {
+      /* avfoundation listing needs Screen Recording permission; keep empty lists */
     }
     return catalog
   }
