@@ -1,7 +1,7 @@
 import { SHORTS_SIZE, shortsCrop, type DenoiseLevel, type PipPosition, type PipShape, type ShortsOptions } from '../shared/types'
 
 /** H.264 hardware encoders top out at 4096 px per side; the hevc_* kinds cover wider screens. */
-export type EncoderKind = 'libx264' | 'nvenc' | 'qsv' | 'amf' | 'hevc_nvenc' | 'hevc_qsv' | 'hevc_amf'
+export type EncoderKind = 'libx264' | 'nvenc' | 'qsv' | 'amf' | 'hevc_nvenc' | 'hevc_qsv' | 'hevc_amf' | 'videotoolbox'
 
 /** One capture mode a DirectShow camera advertises (from `-list_options true`). */
 export interface CameraMode {
@@ -14,7 +14,7 @@ export interface CameraMode {
 }
 
 export interface VideoSource {
-  type: 'ddagrab' | 'gdigrab' | 'gdigrab-window' | 'x11grab' | 'dshow' | 'v4l2' | 'lavfi'
+  type: 'ddagrab' | 'gdigrab' | 'gdigrab-window' | 'x11grab' | 'avfoundation' | 'dshow' | 'v4l2' | 'lavfi'
   /** Physical pixels, relative to the chosen output for ddagrab, absolute for gdigrab/x11grab. */
   offsetX?: number
   offsetY?: number
@@ -30,10 +30,12 @@ export interface VideoSource {
   spec?: string
   /** Camera capture mode for dshow sources; null lets the driver pick its default. */
   mode?: CameraMode | null
+  /** avfoundation desktop capture (true) versus a camera device (false / omitted for other backends). */
+  screen?: boolean
 }
 
 export interface PipSource {
-  type: 'dshow' | 'v4l2' | 'lavfi'
+  type: 'dshow' | 'v4l2' | 'avfoundation' | 'lavfi'
   device?: string
   spec?: string
   mode?: CameraMode | null
@@ -54,8 +56,8 @@ export type AudioRequest =
     }
   | {
       type: 'devices'
-      system: { kind: 'dshow' | 'pulse'; device: string; volume: number } | null
-      mic: { kind: 'dshow' | 'pulse'; device: string; volume: number } | null
+      system: { kind: 'dshow' | 'pulse' | 'avfoundation'; device: string; volume: number } | null
+      mic: { kind: 'dshow' | 'pulse' | 'avfoundation'; device: string; volume: number } | null
     }
   | {
       type: 'lavfi-pair'
@@ -191,6 +193,12 @@ function encoderArgs(kind: EncoderKind, fps: number, chroma444: boolean): string
         '-c:v', kind === 'amf' ? 'h264_amf' : 'hevc_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '16', '-qp_p', '16',
         '-pix_fmt', 'yuv420p', ...(kind === 'hevc_amf' ? hvc1 : []), ...color, ...gop,
       ]
+    case 'videotoolbox':
+      // Constant-quality VideoToolbox; yuv420p is the format every Mac encoder accepts.
+      return [
+        '-c:v', 'h264_videotoolbox', '-realtime', '1', '-q:v', '60', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+        ...color, ...gop,
+      ]
     default:
       return [
         '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', '14', '-bf', '0',
@@ -228,6 +236,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
     const pip = req.pip
     if (pip.type === 'dshow') pipIndex = addInput(dshowCameraOptions(Math.min(req.fps, 30), pip.mode, '512'), `video=${pip.device ?? ''}`)
     else if (pip.type === 'v4l2') pipIndex = addInput(['-thread_queue_size', '512', '-f', 'v4l2', '-framerate', String(Math.min(req.fps, 30))], pip.device ?? '/dev/video0')
+    else if (pip.type === 'avfoundation') pipIndex = addInput(['-thread_queue_size', '512', '-f', 'avfoundation', '-framerate', String(Math.min(req.fps, 30))], `${pip.device ?? '0'}:`)
     else pipIndex = addInput(['-f', 'lavfi'], pip.spec || 'color=c=black:s=320x240:r=30')
   }
 
@@ -301,6 +310,27 @@ export function buildRecordArgs(req: RecordRequest): string[] {
     chains.push(
       `[${i}:v]setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
     )
+  } else if (video.type === 'avfoundation') {
+    const w = even(video.width ?? 1920)
+    const h = even(video.height ?? 1080)
+    const screen = video.screen !== false
+    const i = addInput(
+      [
+        '-thread_queue_size', '1024',
+        '-f', 'avfoundation',
+        '-framerate', String(req.fps),
+        ...(screen ? ['-capture_cursor', video.drawMouse === false ? '0' : '1'] : []),
+      ],
+      `${video.device ?? (screen ? '1' : '0')}:`,
+    )
+    // avfoundation always grabs the whole display; region / HiDPI crops happen in the filter graph
+    // using physical pixels (Electron DIP × scaleFactor).
+    const crop = screen
+      ? `,crop=${w}:${h}:${Math.max(0, video.offsetX ?? 0)}:${Math.max(0, video.offsetY ?? 0)}`
+      : ''
+    chains.push(
+      `[${i}:v]setpts=PTS-STARTPTS${crop},scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=full:flags=fast_bilinear,format=${pix}[base]`,
+    )
   } else if (video.type === 'dshow' || video.type === 'v4l2') {
     const i =
       video.type === 'dshow'
@@ -351,9 +381,10 @@ export function buildRecordArgs(req: RecordRequest): string[] {
       audioMaps.push({ label: '[a0]', title: '麦克风' })
     }
   } else if (audio.type === 'devices' || audio.type === 'lavfi-pair') {
-    const addDevice = (kind: 'dshow' | 'pulse' | 'lavfi', spec: string): number => {
+    const addDevice = (kind: 'dshow' | 'pulse' | 'avfoundation' | 'lavfi', spec: string): number => {
       if (kind === 'dshow') return addInput(['-thread_queue_size', '1024', '-f', 'dshow', '-audio_buffer_size', '50', '-sample_rate', '48000'], `audio=${spec}`)
       if (kind === 'pulse') return addInput(['-thread_queue_size', '1024', '-f', 'pulse'], spec)
+      if (kind === 'avfoundation') return addInput(['-thread_queue_size', '1024', '-f', 'avfoundation'], `:${spec}`)
       return addInput(['-f', 'lavfi'], spec)
     }
     if (audio.type === 'devices') {

@@ -24,7 +24,7 @@ export function SetupScreen({ state }: { state: AppState }) {
     return list.find((item) => item.id === id)?.name ?? (loading ? '正在读取设备…' : missing)
   }
   const micName = deviceName(state.devices.mic, state.settings.micDeviceId, '未检测到麦克风')
-  const systemName = deviceName(state.devices.system, state.settings.systemDeviceId, '默认输出设备')
+  const systemName = deviceName(state.devices.system, state.settings.systemDeviceId, state.platform === 'darwin' ? '未检测到虚拟声卡' : '默认输出设备')
   const cameraName = deviceName(state.devices.camera, state.settings.cameraDeviceId, '未检测到摄像头')
   const [picker, setPicker] = useState(false)
   const [editing, setEditing] = useState(false)

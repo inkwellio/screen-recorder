@@ -8,12 +8,13 @@ directories:
 asarUnpack:
   - "**/node_modules/ffmpeg-static/**"
   - "**/node_modules/ffprobe-static/**"
-extraResources:
-  - from: native/audio/lightrec-audio.exe
-    to: audio/lightrec-audio.exe
-  - from: vendor/win/ffmpeg.exe
-    to: ffmpeg/ffmpeg.exe
+afterPack: scripts/after-pack.cjs
 win:
+  extraResources:
+    - from: native/audio/lightrec-audio.exe
+      to: audio/lightrec-audio.exe
+    - from: vendor/win/ffmpeg.exe
+      to: ffmpeg/ffmpeg.exe
   # Include positive patterns here rather than top-level `files:` — platform `files:` with
   # only negations makes electron-builder prepend `**/*` and pack vendor/ into app.asar.
   # ffprobe-static ships every platform binary (~330 MB); keep only win32/x64.
@@ -49,6 +50,36 @@ nsis:
   installerLanguages:
     - zh_CN
   language: 2052
+mac:
+  files:
+    - dist/**/*
+    - dist-electron/**/*
+    - package.json
+    - "!**/node_modules/ffprobe-static/bin/linux/**"
+    - "!**/node_modules/ffprobe-static/bin/win32/**"
+    - "!**/node_modules/ffmpeg-static/ffmpeg.exe"
+    - "!**/*.exe"
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  icon: build/icon.png
+  category: public.app-category.video
+  artifactName: LightRec-${version}-${arch}.${ext}
+  # Open-source builds have no Apple Developer certificate; skip signing instead of failing.
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  extendInfo:
+    NSCameraUsageDescription: LightRec 需要访问摄像头，以便录制画中画或仅摄像头画面。
+    NSMicrophoneUsageDescription: LightRec 需要访问麦克风，以便录制旁白或讲解声音。
+    NSScreenCaptureUsageDescription: LightRec 需要屏幕录制权限，以便捕获屏幕、窗口或选定区域。
+    NSAudioCaptureUsageDescription: LightRec 需要音频采集权限，以便录制麦克风或虚拟声卡中的系统声音。
 linux:
   files:
     - dist/**/*
@@ -57,9 +88,11 @@ linux:
     - "!**/node_modules/ffprobe-static/bin/darwin/**"
     - "!**/node_modules/ffprobe-static/bin/win32/**"
     - "!**/node_modules/ffprobe-static/bin/linux/ia32/**"
+    - "!**/node_modules/ffmpeg-static/ffmpeg.exe"
+    - "!**/*.exe"
   target:
     - AppImage
   icon: build/icon.png
   category: Video
-  artifactName: LightRec-${version}.${ext}
+  artifactName: LightRec-${version}-${arch}.${ext}
 npmRebuild: false
