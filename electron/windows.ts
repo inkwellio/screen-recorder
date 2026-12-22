@@ -14,13 +14,21 @@ function prefs(): BrowserWindowConstructorOptions['webPreferences'] {
   }
 }
 
-/** Hides the window from Desktop Duplication capture (Windows 10 2004+). */
-function protect(win: BrowserWindow): void {
+/**
+ * Hides the window from screen capture (WDA_EXCLUDEFROMCAPTURE, Windows 10 2004+). That hides it
+ * from every capture, screenshots and screen sharing included, not only from our own recording, so
+ * windows that are on screen outside a recording must not keep it on.
+ */
+export function setCaptureExcluded(win: BrowserWindow, excluded: boolean): void {
   try {
-    win.setContentProtection(true)
+    win.setContentProtection(excluded)
   } catch {
     /* Windows 10 2004+ only; Linux capture cannot exclude windows. */
   }
+}
+
+function protect(win: BrowserWindow): void {
+  setCaptureExcluded(win, true)
 }
 
 function load(win: BrowserWindow, view: string): void {
@@ -71,14 +79,16 @@ export function createMainWindow(): BrowserWindow {
     icon: appIconPath(),
     webPreferences: prefs(),
   })
-  protect(win)
+  // Not excluded from capture here: outside a recording the main window must show up in
+  // screenshots and screen sharing. main.ts excludes it only while a recording runs.
   load(win, 'main')
   win.once('ready-to-show', () => win.show())
   return win
 }
 
+/** Only open while idle (it closes before recording starts), so it stays visible to screenshots. */
 export function createRegionWindow(bounds: Bounds): BrowserWindow {
-  const win = overlay('region', 'LightRec-region', { ...bounds })
+  const win = overlay('region', 'LightRec-region', { ...bounds }, false)
   win.once('ready-to-show', () => win.setBounds(bounds))
   return win
 }

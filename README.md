@@ -81,7 +81,9 @@ npm run dist
 
 ## 窗口排除
 
-录制条、倒计时、区域选择和主窗口会调用 `setContentProtection(true)`。在 Windows 10 2004+ 上，这对应 `WDA_EXCLUDEFROMCAPTURE`，Desktop Duplication（FFmpeg `ddagrab`）采集时会跳过这些窗口。鼠标高亮层没有开内容保护，这样高亮才会进画面。
+录制条、倒计时和提词器会调用 `setContentProtection(true)`。在 Windows 10 2004+ 上，这对应 `WDA_EXCLUDEFROMCAPTURE`，Desktop Duplication（FFmpeg `ddagrab`）采集时会跳过这些窗口。鼠标高亮层没有开内容保护，这样高亮才会进画面。
+
+`WDA_EXCLUDEFROMCAPTURE` 对所有截图、录屏和会议共享都生效，不只是 LightRec 自己的录制。所以主窗口只在录制进行中（倒计时到封装完成）开启它，平时可以正常被截图和共享；区域选择只在录制开始前出现，不开启。
 
 如果 `ddagrab` 不可用而退回 GDI（`gdigrab`），GDI 不遵守内容保护，录制条可能会被拍进去。界面会出现提示。Linux 的 x11grab 同样不能排除窗口。
 
