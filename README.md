@@ -123,6 +123,10 @@ Windows 安装包里的应用名是 LightRec。Windows 音频采集依赖随包�
 - Linux：没有 PulseAudio 设备时只录画面；x11grab 不能排除窗口
 - 完整 Windows 安装包请在 Windows 上执行 `npm run dist:win`。Linux 上可用 `electron-builder --win --x64 --dir` 检查免安装目录
 
+## 作者
+
+- X（Twitter）：[@hunter_jia228](https://x.com/hunter_jia228)
+
 ## 许可证
 
 [MIT](LICENSE)
