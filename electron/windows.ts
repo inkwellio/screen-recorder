@@ -19,7 +19,7 @@ function protect(win: BrowserWindow): void {
   try {
     win.setContentProtection(true)
   } catch {
-    /* Windows 10 2004+ only; Linux capture cannot exclude windows. */
+    /* Windows 10 2004+ only; Linux x11grab and macOS avfoundation cannot exclude windows. */
   }
 }
 

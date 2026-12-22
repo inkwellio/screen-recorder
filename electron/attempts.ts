@@ -8,6 +8,8 @@ export interface CaptureCaps {
   ddagrab: boolean
   gdigrab: boolean
   x11grab: boolean
+  avfoundation?: boolean
+  videotoolbox?: boolean
   hevc_nvenc?: boolean
   hevc_qsv?: boolean
   hevc_amf?: boolean
@@ -28,7 +30,7 @@ export interface AttemptInput {
   display: string
   drawMouse: boolean
   pip: {
-    type: 'dshow' | 'v4l2' | 'lavfi'
+    type: 'dshow' | 'v4l2' | 'avfoundation' | 'lavfi'
     device?: string
     spec?: string
     mode?: CameraMode | null
@@ -85,6 +87,17 @@ export function encoderPlans(input: AttemptInput): EncoderPlan[] {
   const downNote = want444 ? '当前设备无法实时录制 4:4:4，本次以 4:2:0 录制' : null
   const notes = (...items: Array<string | null>) => items.filter((item): item is string => Boolean(item))
 
+  if (input.platform === 'darwin') {
+    const plans: EncoderPlan[] = []
+    // VideoToolbox is H.264 4:2:0 only, and rejects frames wider or taller than 4096 px.
+    if (input.caps.videotoolbox && !wide) {
+      plans.push({ encoder: 'videotoolbox', chroma444: false, fps: input.fps, notes: notes(downNote) })
+    }
+    if (want444 && x264For444) plans.push({ encoder: 'libx264', chroma444: true, fps: softFps, notes: notes(softNote) })
+    plans.push({ encoder: 'libx264', chroma444: false, fps: softFps, notes: notes(downNote, softNote) })
+    return plans
+  }
+
   if (input.platform !== 'win32') {
     const plans: EncoderPlan[] = []
     if (want444 && x264For444) plans.push({ encoder: 'libx264', chroma444: true, fps: softFps, notes: notes(softNote) })
@@ -123,7 +136,12 @@ export function encoderPlans(input: AttemptInput): EncoderPlan[] {
 function videoSources(input: AttemptInput): VideoSource[] {
   if (input.mode === 'camera') {
     if (!input.pip) return []
-    const base: VideoSource = { type: input.pip.type === 'lavfi' ? 'lavfi' : input.pip.type, device: input.pip.device, spec: input.pip.spec }
+    const base: VideoSource = {
+      type: input.pip.type === 'lavfi' ? 'lavfi' : input.pip.type,
+      device: input.pip.device,
+      spec: input.pip.spec,
+      screen: input.pip.type === 'avfoundation' ? false : undefined,
+    }
     // Try the camera's best mode first, then let the driver choose if that mode is refused.
     return input.pip.mode ? [{ ...base, mode: input.pip.mode }, { ...base, mode: null }] : [base]
   }
@@ -163,6 +181,18 @@ function videoSources(input: AttemptInput): VideoSource[] {
       drawMouse: input.drawMouse,
     })
     return sources
+  }
+  if (input.platform === 'darwin' || input.caps.avfoundation) {
+    return [{
+      type: 'avfoundation',
+      device: String(input.outputIndex),
+      screen: true,
+      offsetX: input.relativeX,
+      offsetY: input.relativeY,
+      width: input.width,
+      height: input.height,
+      drawMouse: input.drawMouse,
+    }]
   }
   if (input.caps.x11grab || input.platform === 'linux') {
     return [{
@@ -210,7 +240,7 @@ export function buildAttempts(input: AttemptInput): Attempt[] {
             chroma444: plan.chroma444,
           },
         })
-        if (input.platform !== 'win32' && !plan.chroma444) break
+        if (input.platform !== 'win32' && input.platform !== 'darwin' && !plan.chroma444) break
       }
     }
   }
@@ -219,9 +249,9 @@ export function buildAttempts(input: AttemptInput): Attempt[] {
 
 export function backendLabel(backend: string): string {
   const [source, ...rest] = backend.split('+')
-  const encoder = rest.find((part) => part.includes('nvenc') || part.includes('qsv') || part.includes('amf'))
+  const encoder = rest.find((part) => part.includes('nvenc') || part.includes('qsv') || part.includes('amf') || part.includes('videotoolbox'))
   const parts = [source.replace(/:\d+$/, '')]
-  if (encoder) parts.push(encoder.startsWith('hevc_') ? `HEVC ${encoder.slice(5).toUpperCase()}` : encoder.toUpperCase())
+  if (encoder) parts.push(encoder.startsWith('hevc_') ? `HEVC ${encoder.slice(5).toUpperCase()}` : encoder === 'videotoolbox' ? 'VideoToolbox' : encoder.toUpperCase())
   if (rest.includes('444')) parts.push('4:4:4')
   return parts.join(' · ')
 }

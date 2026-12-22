@@ -29,33 +29,61 @@ function repoRoots(): string[] {
   return [path.join(__dirname, '../..'), path.join(__dirname, '..')]
 }
 
+function ffmpegStaticName(platform: NodeJS.Platform): string {
+  return platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+}
+
+function unpackedModuleBinary(resourcesPath: string, moduleName: string, relative: string): string {
+  return resourcesPath ? path.join(resourcesPath, 'app.asar.unpacked', 'node_modules', moduleName, relative) : ''
+}
+
 export function resolveFfmpeg(options?: {
   platform?: NodeJS.Platform
   resourcesPath?: string
   roots?: string[]
   exists?: (filePath: string) => boolean
+  ffmpegStaticPath?: string | null
 }): string {
   const platform = options?.platform ?? process.platform
   const resourcesPath = options?.resourcesPath ?? (process.resourcesPath || '')
   const roots = options?.roots ?? repoRoots()
   const exists = options?.exists ?? fs.existsSync
+  const staticPath = options?.ffmpegStaticPath !== undefined ? options.ffmpegStaticPath : (ffmpegStatic as unknown as string | null)
 
+  const candidates: string[] = []
   if (platform === 'win32') {
-    const candidates = [
+    candidates.push(
       resourcesPath ? path.join(resourcesPath, 'ffmpeg', 'ffmpeg.exe') : '',
       ...roots.map((root) => path.join(root, 'vendor', 'win', 'ffmpeg.exe')),
-    ]
-    const winFound = pickSpawnableBinary(candidates, exists)
-    if (winFound) return winFound
+    )
   }
-  const found = ffmpegStatic ? unpackAsar(ffmpegStatic as unknown as string) : ''
-  if (!found || isInsideAsar(found) || !exists(found)) throw new Error('找不到 ffmpeg 可执行文件')
+  if (staticPath) candidates.push(unpackAsar(staticPath))
+  candidates.push(unpackedModuleBinary(resourcesPath, 'ffmpeg-static', ffmpegStaticName(platform)))
+  const found = pickSpawnableBinary(candidates, exists)
+  if (!found) throw new Error('找不到 ffmpeg 可执行文件')
   return found
 }
 
-export function resolveFfprobe(): string {
-  const found = unpackAsar(ffprobeStatic.path)
-  if (!found || isInsideAsar(found) || !fs.existsSync(found)) throw new Error('找不到 ffprobe 可执行文件')
+export function resolveFfprobe(options?: {
+  platform?: NodeJS.Platform
+  arch?: string
+  resourcesPath?: string
+  exists?: (filePath: string) => boolean
+  ffprobeStaticPath?: string | null
+}): string {
+  const platform = options?.platform ?? process.platform
+  const arch = options?.arch ?? process.arch
+  const resourcesPath = options?.resourcesPath ?? (process.resourcesPath || '')
+  const exists = options?.exists ?? fs.existsSync
+  const staticPath = options?.ffprobeStaticPath !== undefined ? options.ffprobeStaticPath : ffprobeStatic.path
+  const binary = platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
+  const folder = platform === 'win32' ? 'win32' : platform === 'darwin' ? 'darwin' : 'linux'
+  const candidates = [
+    staticPath ? unpackAsar(staticPath) : '',
+    unpackedModuleBinary(resourcesPath, 'ffprobe-static', path.join('bin', folder, arch, binary)),
+  ]
+  const found = pickSpawnableBinary(candidates, exists)
+  if (!found) throw new Error('找不到 ffprobe 可执行文件')
   return found
 }
 

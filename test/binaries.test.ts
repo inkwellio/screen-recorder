@@ -48,7 +48,7 @@ describe('binary resolution', () => {
     })
     assert.equal(resolvedPackaged, packagedBin)
 
-    const devRoot = path.join('E:', 'projects', 'screen-recorder')
+    const devRoot = path.join('C:', 'src', 'lightrec')
     const devBin = path.join(devRoot, 'vendor', 'win', 'ffmpeg.exe')
     const resolvedDev = resolveFfmpeg({
       platform: 'win32',
