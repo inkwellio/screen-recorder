@@ -28,6 +28,7 @@ import {
   createCursorWindow,
   createMainWindow as buildMainWindow,
   createRegionWindow,
+  setCaptureExcluded,
 } from './windows'
 import type { AudioRequest } from './plan'
 import type {
@@ -156,7 +157,23 @@ function logEvent(category: LogCategory, event: string, data?: Record<string, un
   else log(`[${category}:${event}]${data ? ` ${JSON.stringify(data)}` : ''}`, level)
 }
 
+/** Whether the main window is currently excluded from screen capture. */
+let mainCaptureExcluded = false
+
+/**
+ * The main window is excluded from capture only while a recording runs (countdown to finalizing),
+ * so it never ends up in the video even if restored mid-recording. The rest of the time it must
+ * show up in screenshots and screen sharing like any other window.
+ */
+function syncMainCaptureExclusion(): void {
+  const excluded = state.recording.status !== 'idle'
+  if (!mainWindow || mainWindow.isDestroyed() || excluded === mainCaptureExcluded) return
+  setCaptureExcluded(mainWindow, excluded)
+  mainCaptureExcluded = excluded
+}
+
 function broadcast(): void {
+  syncMainCaptureExclusion()
   const snapshot = structuredClone(state)
   for (const win of [mainWindow, barWindow, prompterWindow]) {
     if (win && !win.isDestroyed()) win.webContents.send('state', snapshot)
@@ -802,6 +819,9 @@ function regionInitPayload(): RegionInit {
 
 function createMainWindow(): void {
   mainWindow = buildMainWindow()
+  // A new window starts visible to capture; exclude it at once if a recording is running.
+  mainCaptureExcluded = false
+  syncMainCaptureExclusion()
   const syncMaximized = () => {
     state.windowMaximized = Boolean(mainWindow?.isMaximized())
     broadcast()
