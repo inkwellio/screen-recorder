@@ -1,5 +1,4 @@
-import type { PipPosition, PipShape } from '../shared/types'
-import type { AudioRequest, CameraMode, EncoderKind, RecordRequest, VideoSource } from './plan'
+import type { AudioRequest, EncoderKind, PipSource, RecordRequest, VideoSource } from './plan'
 
 export interface CaptureCaps {
   nvenc: boolean
@@ -29,16 +28,7 @@ export interface AttemptInput {
   windowTitle?: string
   display: string
   drawMouse: boolean
-  pip: {
-    type: 'dshow' | 'v4l2' | 'avfoundation' | 'lavfi'
-    device?: string
-    spec?: string
-    mode?: CameraMode | null
-    shape: PipShape
-    position: PipPosition
-    sizePx: number
-    marginPx: number
-  } | null
+  pip: PipSource | null
   audio: AudioRequest
   output: string
   caps: CaptureCaps
@@ -135,7 +125,7 @@ export function encoderPlans(input: AttemptInput): EncoderPlan[] {
 
 function videoSources(input: AttemptInput): VideoSource[] {
   if (input.mode === 'camera') {
-    if (!input.pip) return []
+    if (!input.pip || input.pip.type === 'cutout') return []
     const base: VideoSource = {
       type: input.pip.type === 'lavfi' ? 'lavfi' : input.pip.type,
       device: input.pip.device,

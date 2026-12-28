@@ -3,6 +3,8 @@ import type { AppState, CaptureMode, DisplayInfo, DraftConfig, FpsSetting, PipPo
 import { DEFAULT_DEVICE_ID, HDR_NOTE, resolveFps } from '../../shared/types'
 import { autoQuality } from '../../shared/quality'
 import { Banner, Keys, Segmented, Slider, Toggle } from '../components/chrome'
+import { openCamera } from '../lib/camera'
+import { runCutout } from '../lib/cutout'
 import { IconAudio, IconCamera, IconCheck, IconClose, IconMic, IconMonitor, IconMouse, IconRegion, IconScript, IconSpeaker, IconText, IconWindow } from '../components/icons'
 import { captureLabel } from '../lib/format'
 import { PrompterEditor, scriptLength } from '../components/PrompterEditor'
@@ -43,6 +45,7 @@ export function SetupScreen({ state }: { state: AppState }) {
   const fps = draft.autoQuality ? auto.fps : resolveFps(draft.fps, hz)
   const chroma444 = draft.autoQuality ? auto.chroma444 : draft.chroma444
   const detecting = state.machineDetecting && !state.machine
+  const cutout = usesCutout(draft, state.platform)
   const showHdr = Boolean(display?.hdr) && !draft.cameraOnly
 
   const chooseMode = (next: CaptureMode) => {
@@ -107,6 +110,7 @@ export function SetupScreen({ state }: { state: AppState }) {
           <CapturePreview
             draft={draft}
             displays={state.displays}
+            cutout={cutout}
             cameraName={cameraName}
             devicesLoading={loading}
             recordingActive={busy}
@@ -227,15 +231,33 @@ export function SetupScreen({ state }: { state: AppState }) {
                     />
                   ))}
                 </div>
-                <span className="row-label push">形状</span>
-                <Segmented<PipShape>
-                  size="sm"
-                  label="画中画形状"
-                  value={draft.pipShape}
-                  onChange={(pipShape) => patch({ pipShape })}
-                  options={[{ id: 'circle', label: '圆形' }, { id: 'square', label: '方形' }]}
-                />
+                {!cutout && (
+                  <>
+                    <span className="row-label push">形状</span>
+                    <Segmented<PipShape>
+                      size="sm"
+                      label="画中画形状"
+                      value={draft.pipShape}
+                      onChange={(pipShape) => patch({ pipShape })}
+                      options={[{ id: 'circle', label: '圆形' }, { id: 'square', label: '方形' }]}
+                    />
+                  </>
+                )}
               </div>
+              {state.platform === 'win32' && !draft.cameraOnly && (
+                <div className="row">
+                  <span className="row-label" title="不显示背景时，只把人像叠在录屏上。抠图在本机完成，不会上传画面">
+                    背景 {cutout && <em className="row-note">只保留人像</em>}
+                  </span>
+                  <Segmented<'show' | 'hide'>
+                    size="sm"
+                    label="摄像头背景"
+                    value={cutout ? 'hide' : 'show'}
+                    onChange={(value) => patch({ pipCutout: value === 'hide' })}
+                    options={[{ id: 'show', label: '显示' }, { id: 'hide', label: '不显示' }]}
+                  />
+                </div>
+              )}
               <div className="row">
                 <span className="row-label">大小</span>
                 <Slider label="画中画大小" showLabel={false} value={draft.pipSize} onChange={(pipSize) => patch({ pipSize })} />
@@ -352,8 +374,13 @@ function frameBox(draft: DraftConfig, display: DisplayInfo | undefined): Box {
   return { left: 0, top: 0, width: 100, height: 100 }
 }
 
+/** Whether the picture-in-picture shows only the person; camera-only recordings keep the full picture. */
+function usesCutout(draft: DraftConfig, platform: string): boolean {
+  return platform === 'win32' && draft.pipCutout && !draft.cameraOnly
+}
+
 /** Mirrors pipFor() in the main process: size is a share of the frame's short side. */
-function pipStyle(draft: DraftConfig, frame: { w: number; h: number }): CSSProperties {
+function pipStyle(draft: DraftConfig, frame: { w: number; h: number }, cutout: boolean): CSSProperties {
   const basis = Math.max(1, Math.min(frame.w, frame.h))
   const sizePx = Math.max(basis * 0.08, Math.min(basis * 0.8, (basis * draft.pipSize) / 100))
   const margin = basis * 0.025
@@ -361,7 +388,7 @@ function pipStyle(draft: DraftConfig, frame: { w: number; h: number }): CSSPrope
   const mx = `${(margin / frame.w) * 100}%`
   const my = `${(margin / frame.h) * 100}%`
   if (draft.pipPosition.startsWith('t')) style.top = my
-  else style.bottom = my
+  else style.bottom = cutout ? 0 : my
   if (draft.pipPosition.endsWith('l')) style.left = mx
   else style.right = mx
   return style
@@ -370,6 +397,7 @@ function pipStyle(draft: DraftConfig, frame: { w: number; h: number }): CSSPrope
 function CapturePreview({
   draft,
   displays,
+  cutout,
   cameraName,
   devicesLoading,
   recordingActive,
@@ -378,6 +406,7 @@ function CapturePreview({
 }: {
   draft: DraftConfig
   displays: DisplayInfo[]
+  cutout: boolean
   cameraName: string
   devicesLoading: boolean
   recordingActive: boolean
@@ -411,14 +440,43 @@ function CapturePreview({
               )}
               {draft.mode === 'region' && <span className="corner-marks" aria-hidden />}
               {camera && (
-                <div className={`pip ${draft.pipShape}`} style={pipStyle(draft, frame)}>
-                  <CameraPreview deviceName={cameraName} shape={draft.pipShape} enabled={draft.cameraEnabled && !devicesLoading && !recordingActive} className="cam-fill" />
+                <div className={`pip ${cutout ? 'cutout' : draft.pipShape}`} style={pipStyle(draft, frame, cutout)}>
+                  {cutout ? (
+                    <CutoutPreview deviceName={cameraName} enabled={draft.cameraEnabled && !devicesLoading && !recordingActive} />
+                  ) : (
+                    <CameraPreview deviceName={cameraName} shape={draft.pipShape} enabled={draft.cameraEnabled && !devicesLoading && !recordingActive} className="cam-fill" />
+                  )}
                 </div>
               )}
             </div>
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+/** Live preview of the person without the background, as it will be recorded. */
+function CutoutPreview({ deviceName, enabled }: { deviceName: string; enabled: boolean }) {
+  const [hasVideo, setHasVideo] = useState(false)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    setHasVideo(false)
+    const canvas = canvasRef.current
+    if (!enabled || !canvas) return undefined
+    const abort = new AbortController()
+    runCutout({ deviceName, canvas, size: 480, signal: abort.signal, onFrame: () => setHasVideo(true) }).catch((error) => {
+      if (abort.signal.aborted) return
+      setHasVideo(false)
+      window.lightrec.logEvent('preview', 'cutout_preview_failed', { error: error instanceof Error ? error.message : String(error) }, 'warn')
+    })
+    return () => abort.abort()
+  }, [deviceName, enabled])
+
+  return (
+    <div className="cam-fill">
+      {!hasVideo && <img className="cam-fallback" src="./cam-fallback.png" alt="" aria-hidden="true" draggable={false} />}
+      <canvas ref={canvasRef} style={{ opacity: hasVideo ? 1 : 0 }} />
     </div>
   )
 }
@@ -436,13 +494,7 @@ function CameraPreview({ deviceName, enabled, className }: { deviceName: string;
     let cancelled = false
     void (async () => {
       try {
-        const devices = await navigator.mediaDevices.enumerateDevices()
-        const videos = devices.filter((item) => item.kind === 'videoinput')
-        const match = videos.find((item) => item.label && (deviceName.includes(item.label) || item.label.includes(deviceName.split('(')[0].trim())))
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: match ? { deviceId: { exact: match.deviceId } } : true,
-        })
+        stream = await openCamera(deviceName)
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop())
           return

@@ -212,6 +212,8 @@ export interface DraftConfig {
   pipPosition: PipPosition
   pipSize: number
   pipShape: PipShape
+  /** Remove the camera background and show only the person (Windows only; the shape is then unused). */
+  pipCutout: boolean
   cursorEffects: boolean
   fps: FpsSetting
   /** Record with full 4:4:4 chroma so small coloured text stays crisp. */
@@ -345,6 +347,7 @@ export function defaultDraft(): DraftConfig {
     pipPosition: 'br',
     pipSize: 24,
     pipShape: 'circle',
+    pipCutout: false,
     cursorEffects: true,
     fps: 60,
     chroma444: false,

@@ -31,10 +31,10 @@ function protect(win: BrowserWindow): void {
   setCaptureExcluded(win, true)
 }
 
-function load(win: BrowserWindow, view: string): void {
+function load(win: BrowserWindow, view: string, params: Record<string, string> = {}): void {
   const dev = process.env.LIGHTREC_DEV_SERVER
-  if (dev) void win.loadURL(`${dev}?view=${encodeURIComponent(view)}`)
-  else void win.loadFile(path.join(__dirname, '../../dist/index.html'), { query: { view } })
+  if (dev) void win.loadURL(`${dev}?${new URLSearchParams({ view, ...params })}`)
+  else void win.loadFile(path.join(__dirname, '../../dist/index.html'), { query: { view, ...params } })
 }
 
 /** Frameless, transparent, always-on-top window shared by every overlay. */
@@ -83,6 +83,13 @@ export function createMainWindow(): BrowserWindow {
   // screenshots and screen sharing. main.ts excludes it only while a recording runs.
   load(win, 'main')
   win.once('ready-to-show', () => win.show())
+  return win
+}
+
+/** Never shown: segments the camera picture and sends the person's frames to the main process. */
+export function createCutoutWindow(device: string, size: number): BrowserWindow {
+  const win = new BrowserWindow({ show: false, width: 320, height: 240, skipTaskbar: true, title: 'LightRec-cutout', webPreferences: prefs() })
+  load(win, 'cutout', { device, size: String(size) })
   return win
 }
 

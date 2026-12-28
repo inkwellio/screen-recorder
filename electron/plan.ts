@@ -35,7 +35,9 @@ export interface VideoSource {
 }
 
 export interface PipSource {
-  type: 'dshow' | 'v4l2' | 'avfoundation' | 'lavfi'
+  /** 'cutout' reads RGBA frames of the person alone (no background) from `pipe`. */
+  type: 'dshow' | 'v4l2' | 'avfoundation' | 'lavfi' | 'cutout'
+  pipe?: { path: string; size: number; fps: number }
   device?: string
   spec?: string
   mode?: CameraMode | null
@@ -135,22 +137,27 @@ export function volumeUnit(percent: number): string {
   return v.toFixed(2)
 }
 
-function overlayExpr(position: PipPosition, margin: number): string {
-  const m = String(margin)
-  switch (position) {
+function overlayExpr(pip: PipSource): string {
+  const m = String(pip.marginPx)
+  // Without a background the body would end in mid-air, so a cutout stands on the bottom edge.
+  const bottom = pip.type === 'cutout' ? 0 : pip.marginPx
+  switch (pip.position) {
     case 'tl':
       return `${m}:${m}`
     case 'tr':
       return `main_w-overlay_w-${m}:${m}`
     case 'bl':
-      return `${m}:main_h-overlay_h-${m}`
+      return `${m}:main_h-overlay_h-${bottom}`
     case 'br':
-      return `main_w-overlay_w-${m}:main_h-overlay_h-${m}`
+      return `main_w-overlay_w-${m}:main_h-overlay_h-${bottom}`
   }
 }
 
 function pipChains(pipIndex: number, pip: PipSource, pix: 'yuv420p' | 'yuv444p'): string[] {
   const s = even(pip.sizePx)
+  if (pip.type === 'cutout') {
+    return [`[${pipIndex}:v]setpts=PTS-STARTPTS,scale=${s}:${s}:in_range=full:out_range=full,format=${pix === 'yuv444p' ? 'yuva444p' : 'yuva420p'}[pip]`]
+  }
   if (pip.shape === 'circle') {
     // Generate the circular alpha mask once and loop it instead of running geq per frame.
     return [
@@ -237,7 +244,17 @@ export function buildRecordArgs(req: RecordRequest): string[] {
     if (pip.type === 'dshow') pipIndex = addInput(dshowCameraOptions(Math.min(req.fps, 30), pip.mode, '512'), `video=${pip.device ?? ''}`)
     else if (pip.type === 'v4l2') pipIndex = addInput(['-thread_queue_size', '512', '-f', 'v4l2', '-framerate', String(Math.min(req.fps, 30))], pip.device ?? '/dev/video0')
     else if (pip.type === 'avfoundation') pipIndex = addInput(['-thread_queue_size', '512', '-f', 'avfoundation', '-framerate', String(Math.min(req.fps, 30))], `${pip.device ?? '0'}:`)
-    else pipIndex = addInput(['-f', 'lavfi'], pip.spec || 'color=c=black:s=320x240:r=30')
+    else if (pip.type === 'cutout') {
+      if (!pip.pipe) throw new Error('cutout pip needs a pipe')
+      const { path, size, fps } = pip.pipe
+      pipIndex = addInput(
+        [
+          '-probesize', '32', '-analyzeduration', '0', '-thread_queue_size', '8', '-use_wallclock_as_timestamps', '1',
+          '-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', `${size}x${size}`, '-framerate', String(fps),
+        ],
+        path,
+      )
+    } else pipIndex = addInput(['-f', 'lavfi'], pip.spec || 'color=c=black:s=320x240:r=30')
   }
 
   const video = req.video
@@ -355,7 +372,7 @@ export function buildRecordArgs(req: RecordRequest): string[] {
   if (req.pip && pipIndex !== null) {
     chains.push(...pipChains(pipIndex, req.pip, pix))
     chains.push(
-      `[base][pip]overlay=${overlayExpr(req.pip.position, req.pip.marginPx)}:format=${req.chroma444 ? 'yuv444' : 'yuv420'},format=${pix},fps=${req.fps}[vout]`,
+      `[base][pip]overlay=${overlayExpr(req.pip)}:format=${req.chroma444 ? 'yuv444' : 'yuv420'},format=${pix},fps=${req.fps}[vout]`,
     )
   } else {
     chains.push(`[base]fps=${req.fps},format=${pix}[vout]`)

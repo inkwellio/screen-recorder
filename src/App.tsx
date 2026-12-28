@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { CountdownScreen } from './screens/CountdownScreen'
 import { CursorScreen } from './screens/CursorScreen'
+import { CutoutScreen } from './screens/CutoutScreen'
 import { ExportScreen } from './screens/ExportScreen'
 import { PrompterScreen } from './screens/PrompterScreen'
 import { RecordingBar } from './screens/RecordingBar'
@@ -20,6 +21,7 @@ export function App() {
   if (view === 'countdown') return <CountdownScreen />
   if (view === 'bar') return <RecordingBar />
   if (view === 'cursor') return <CursorScreen />
+  if (view === 'cutout') return <CutoutScreen />
   if (view === 'prompter') return <PrompterScreen />
   return <MainWindow />
 }

@@ -6,6 +6,7 @@ import type { AttemptInput } from './attempts'
 import { backendLabel, buildAttempts, H264_HW_MAX, preferBackend } from './attempts'
 import { startAudioPump, type PumpHandle } from './audio-feed'
 import { resolveAudioHelper, resolveFfmpeg, resolveFfprobe } from './binaries'
+import { CUTOUT_FPS, CUTOUT_MAX_SIZE, startCutoutPump, type CutoutPump } from './cutout-feed'
 import { startCursorTracker } from './cursor-track'
 import { avfoundationScreenId, explainMacCaptureFailure, isLoopbackName, listDevices, pickCameraMode, probeCameraModes, type DeviceCatalog } from './devices'
 import { compactError, LiveEncode, remuxPreview } from './engine'
@@ -26,6 +27,7 @@ import {
   setPrompterVisible,
   createCountdownWindow,
   createCursorWindow,
+  createCutoutWindow,
   createMainWindow as buildMainWindow,
   createRegionWindow,
   setCaptureExcluded,
@@ -99,6 +101,10 @@ let pendingStart = false
 let regionConfirmed = false
 let encode: LiveEncode | null = null
 let pump: PumpHandle | null = null
+/** The hidden background-removal window and its feed to ffmpeg, kept while segments rotate. */
+let cutout: { win: BrowserWindow; pump: CutoutPump; device: string; ready: Promise<void> } | null = null
+/** Bumped by every start and stop, so a start overtaken by a stop does not leave a window behind. */
+let cutoutRun = 0
 let cursorCtl: { stop: () => void } | null = null
 let exportJob: ExportHandle | null = null
 /** Set once the current result has been exported, so its session folder may be removed. */
@@ -472,6 +478,48 @@ function stopPump(): void {
   pump = null
 }
 
+function stopCutout(): void {
+  cutoutRun += 1
+  const current = cutout
+  cutout = null
+  if (!current) return
+  current.pump.stop()
+  if (!current.win.isDestroyed()) current.win.destroy()
+}
+
+/** Starts background removal for the camera (or reuses the running one) and waits for its first frame. */
+async function ensureCutout(sizePx: number): Promise<CutoutPump> {
+  const size = Math.min(CUTOUT_MAX_SIZE, even(sizePx))
+  const device = state.settings.cameraDeviceId
+  if (!cutout || cutout.pump.size !== size || cutout.device !== device || cutout.win.isDestroyed()) {
+    stopCutout()
+    const run = cutoutRun
+    const startedAt = Date.now()
+    const feed = await startCutoutPump(size, log)
+    if (run !== cutoutRun) {
+      feed.stop()
+      throw new Error('已取消')
+    }
+    const win = createCutoutWindow(device, size)
+    win.webContents.on('render-process-gone', (_event, details) => {
+      log(`cutout window gone: ${details.reason}`, 'error')
+      feed.fail(new Error('抠图进程意外退出'))
+    })
+    const firstFrame = feed.waitFirstFrame(20000)
+    firstFrame.then(() => logEvent('record', 'cutout_ready', { size, elapsedMs: Date.now() - startedAt }), () => undefined)
+    cutout = { win, pump: feed, device, ready: firstFrame }
+  }
+  const current = cutout
+  try {
+    await current.ready
+  } catch (error) {
+    if (cutout === current) stopCutout()
+    // Recording the plain camera instead would show the background the user asked to hide.
+    throw new Error(`无法去除摄像头背景：${error instanceof Error ? error.message : String(error)}。可以把摄像头「背景」改为「显示」后重试`)
+  }
+  return current.pump
+}
+
 async function prepareAudio(): Promise<AudioRequest> {
   stopPump()
   const wantSystem = sessionLocked && session ? session.hasSystem : state.draft.systemAudioEnabled
@@ -553,6 +601,7 @@ function pipFor(width: number, height: number): AttemptInput['pip'] {
   const marginPx = even(Math.max(16, basis * 0.02))
   const shape = state.draft.pipShape
   const position = state.draft.pipPosition
+  if (process.platform === 'win32' && state.draft.pipCutout) return { type: 'cutout', shape, position, sizePx, marginPx }
   if (process.platform === 'win32') return { type: 'dshow', device: id, shape, position, sizePx, marginPx }
   if (process.platform === 'darwin') return { type: 'avfoundation', device: id, shape, position, sizePx, marginPx }
   if (id.startsWith('/dev/video')) return { type: 'v4l2', device: id, shape, position, sizePx, marginPx }
@@ -650,6 +699,17 @@ async function startSegment(): Promise<SegmentPrepTiming> {
         marginPx: 24,
       }
     : (state.recording.cameraEnabled ? pipFor(width, height) : null)
+  if (pip?.type === 'cutout') {
+    try {
+      const feed = await ensureCutout(pip.sizePx)
+      pip = { ...pip, pipe: { path: feed.path, size: feed.size, fps: CUTOUT_FPS } }
+    } catch (error) {
+      stopPump()
+      throw error
+    }
+  } else {
+    stopCutout()
+  }
   let cameraModesMs = 0
   if (pip?.type === 'dshow') {
     const camStart = Date.now()
@@ -735,6 +795,7 @@ async function startSegment(): Promise<SegmentPrepTiming> {
         chroma444: Boolean(req.chroma444),
         hasPip: Boolean(req.pip),
         pipShape: req.pip?.shape ?? null,
+        pipCutout: req.pip?.type === 'cutout',
         hasSystem: session!.hasSystem,
         hasMic: session!.hasMic,
         startupMs: ffmpegStartupMs,
@@ -1171,6 +1232,10 @@ async function beginRecording(): Promise<void> {
   const winStart = Date.now()
   mainWindow?.minimize()
   showCountdown()
+  // The model and the camera take a moment to start, so use the countdown. startSegment retries and reports errors.
+  const area = geometry()
+  const pip = pipFor(area?.width ?? 0, area?.height ?? 0)
+  if (pip?.type === 'cutout') void ensureCutout(pip.sizePx).catch((error) => log(String(error), 'warn'))
   // Shown during the countdown so the first line can be read before recording starts.
   showPrompter()
   const countdownWindowMs = Date.now() - winStart
@@ -1264,6 +1329,7 @@ function finishCountdown(): Promise<void> {
       }, 'error')
       recordClickAt = 0
       stopPump()
+      stopCutout()
       closeBar()
       closeCursor()
       closePrompter()
@@ -1283,6 +1349,7 @@ async function cancelCountdown(): Promise<void> {
   if (state.recording.status !== 'countdown') return
   recordClickAt = 0
   closeCountdown()
+  stopCutout()
   closePrompter()
   state.recording.status = 'idle'
   mainWindow?.restore()
@@ -1315,6 +1382,7 @@ function pauseRecording(): Promise<void> {
     stopTicks()
     await stopEncode(startedAt)
     stopPump()
+    stopCutout()
     state.recording.status = 'paused'
     state.recording.paused = true
     state.recording.elapsedMs = elapsedBase
@@ -1565,6 +1633,7 @@ function stopRecording(): Promise<void> {
     stopTicks()
     await stopEncode()
     stopPump()
+    stopCutout()
     closeCursor()
     closeBar()
     closePrompter()
@@ -1892,6 +1961,15 @@ function registerIpc(): void {
     state.draft.cameraEnabled = !state.draft.cameraEnabled
     persist()
     broadcast()
+  })
+  ipcMain.on('cutout:frame', (event, frame: unknown) => {
+    if (!cutout || cutout.win.isDestroyed() || event.sender !== cutout.win.webContents || !(frame instanceof Uint8Array)) return
+    cutout.pump.push(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength))
+  })
+  ipcMain.on('cutout:failed', (event, message: unknown) => {
+    if (!cutout || cutout.win.isDestroyed() || event.sender !== cutout.win.webContents) return
+    log(`cutout failed: ${String(message)}`, 'error')
+    cutout.pump.fail(new Error(String(message)))
   })
   ipcMain.handle('countdown:done', () => finishCountdown())
   ipcMain.handle('countdown:cancel', () => cancelCountdown())
@@ -2296,6 +2374,7 @@ async function boot(): Promise<void> {
     }
     encode = null
     stopPump()
+    stopCutout()
     void exportJob?.cancel()
     releaseResult()
     saver.flush()

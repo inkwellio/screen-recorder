@@ -34,6 +34,9 @@ export interface LightRecBridge {
   stopRecording: () => Promise<void>
   toggleMic: () => Promise<void>
   toggleCamera: () => Promise<void>
+  /** From the hidden cutout window: one square RGBA frame, transparent where there is no person. */
+  cutoutFrame: (frame: Uint8Array) => void
+  cutoutFailed: (message: string) => void
   finishCountdown: () => Promise<void>
   cancelCountdown: () => Promise<void>
   /** Starts an export; `shorts` frames a Short, `gif` picks the stretch and size of a GIF. */
